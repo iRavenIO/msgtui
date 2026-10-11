@@ -15,6 +15,8 @@ import (
 
 	"gitlab.com/koushamad/msgtui/core"
 	"gitlab.com/koushamad/msgtui/people"
+	"gitlab.com/koushamad/tuikit/approve"
+	"golang.org/x/sys/unix"
 )
 
 // The commands for scripts and assistants (susu): unread, chats, read,
@@ -103,8 +105,43 @@ func serveConn(h *Hub, conn net.Conn) {
 	if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&req); err != nil {
 		return
 	}
+	if req.Cmd == "send" {
+		// a send for a Claude Code agent (susu's, or any) needs Kousha's
+		// yes for that recipient and that exact text, given in susu's
+		// window; the window and Kousha's own shell send freely
+		if pid := peerPID(conn); pid <= 0 || approve.FromAgent(pid) {
+			text := req.Text
+			if text == "" {
+				text = req.Path
+			}
+			if !approve.Take(req.Chat, text, false) {
+				_ = json.NewEncoder(conn).Encode(response{Error: "not sent: Kousha has not said yes to this text for " + req.Chat +
+					` (susu askme --yesno "Send to NAME on SERVICE: TEXT?")`})
+				return
+			}
+		}
+	}
 	resp := answer(h, req)
 	_ = json.NewEncoder(conn).Encode(resp)
+}
+
+// peerPID is the process on the other end of the socket (0 when unknown).
+func peerPID(conn net.Conn) int {
+	uc, ok := conn.(*net.UnixConn)
+	if !ok {
+		return 0
+	}
+	raw, err := uc.SyscallConn()
+	if err != nil {
+		return 0
+	}
+	pid := 0
+	_ = raw.Control(func(fd uintptr) {
+		if cred, err := unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED); err == nil {
+			pid = int(cred.Pid)
+		}
+	})
+	return pid
 }
 
 // answer does a request with the hub.
