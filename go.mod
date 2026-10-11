@@ -3,6 +3,7 @@ module gitlab.com/koushamad/msgtui
 go 1.27.1
 
 require (
+	github.com/emersion/go-vcard v0.1.0
 	gitlab.com/koushamad/tuikit v0.0.0-20261010234457-826e4ca12f9f
 	go.mau.fi/whatsmeow v0.0.0-20260730092514-662ad1dc6900
 	google.golang.org/protobuf v1.36.11
