@@ -320,6 +320,12 @@ func (c *Connector) loadNames(ctx context.Context) {
 			if ct.UUID != "" {
 				c.names[ct.UUID] = name
 			}
+			// a linked device gets no history: the contacts make the
+			// chats, so a person shows they are on Signal too
+			if ct.Number != "" {
+				ch := c.chat(ct.Number)
+				ch.Name, ch.With.Name = name, name
+			}
 		}
 		c.dirty = true
 		c.mu.Unlock()

@@ -75,6 +75,11 @@ func configCmd(out io.Writer, args []string) error {
 		fmt.Fprintln(out, "Settings in", configPath()+":")
 		fmt.Fprintf(out, "  %-8s %-10s %s\n", "notify", notifyName(cfg), configKeys["notify"])
 		fmt.Fprintf(out, "  %-8s %-10s %s\n", "country", cfg.Country, configKeys["country"])
+		fmt.Fprintf(out, "  %-8s %-10s %s\n", "avatars", onOff(cfg.Avatars), configKeys["avatars"])
+		fmt.Fprintf(out, "  %-8s %-10s %s\n", "pictures", onOff(cfg.Pictures), configKeys["pictures"])
+		if cfg.Signal != "" {
+			fmt.Fprintf(out, "  %-8s %-10s %s\n", "signal", "linked", "msgtui login signal links another number")
+		}
 		return nil
 	}
 	if len(args) == 1 {
@@ -154,4 +159,11 @@ func remoteCmd(out io.Writer, cmd string, args []string) error {
 		fmt.Fprintln(out, "Sent.")
 	}
 	return nil
+}
+
+func onOff(b bool) string {
+	if b {
+		return "on"
+	}
+	return "off"
 }

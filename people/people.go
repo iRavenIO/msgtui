@@ -195,6 +195,9 @@ func (b *Book) Threads(chats []core.Chat) []Thread {
 	out := make([]Thread, 0, len(order))
 	for _, k := range order {
 		t := byKey[k]
+		if t.Person != nil && t.Last.IsZero() && t.Unread == 0 {
+			continue // only a contact on a service, nothing said yet
+		}
 		sort.SliceStable(t.Chats, func(i, j int) bool { return t.Chats[i].Last.After(t.Chats[j].Last) })
 		out = append(out, *t)
 	}
