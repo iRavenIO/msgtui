@@ -53,10 +53,20 @@ func TestSignal(t *testing.T) {
 	att := t.TempDir()
 	os.WriteFile(att+"/att1", []byte("jpeg"), 0o600)
 	t.Setenv("SIGNAL_CLI_ATTACHMENTS", att)
-	c := New(t.TempDir(), "+31600000000")
+	// the connector's own goroutines (saving, the daemon) may still write
+	// for a moment after the test: its folder goes once they have stopped
+	dir, err := os.MkdirTemp("", "signal-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := New(dir, "+31600000000")
 	c.URL = srv.URL
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
+	t.Cleanup(func() {
+		cancel()
+		time.Sleep(300 * time.Millisecond)
+		os.RemoveAll(dir)
+	})
 	go c.Start(ctx, make(chan core.Event, 1000))
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) && len(c.Messages("+31612345678")) < 3 {
