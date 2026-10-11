@@ -68,6 +68,9 @@ func bridgeCmd(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if b, err := os.ReadFile(filepath.Join(bridgeDir(), "signal.account")); err == nil {
+		br.StartSignal(ctx, strings.TrimSpace(string(b)))
+	}
 	// on the tailnet only, when there is one (it is encrypted there)
 	addr := ":" + *port
 	if a := firstOr(macAddresses(), ""); strings.HasPrefix(a, "100.") {
@@ -232,4 +235,65 @@ func guessMac() string {
 		}
 	}
 	return "MAC-ADDRESS"
+}
+
+// signalLinkCmd is "msgtui signal-link" on the Mac: signal-cli links as a
+// device of the phone's Signal (a code to scan), and the bridge serves it.
+func signalLinkCmd() error {
+	if runtime.GOOS != "darwin" {
+		return errors.New("Signal links on the Mac: run msgtui signal-link there (after brew install signal-cli)")
+	}
+	bin := imessage.SignalCLI()
+	if bin == "" {
+		return errors.New("signal-cli is not installed: brew install signal-cli")
+	}
+	if err := os.MkdirAll(bridgeDir(), 0o700); err != nil {
+		return err
+	}
+	cmd := exec.Command(bin, "link", "-n", "msgtui")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	fmt.Println("On the phone: Signal > Settings > Linked devices > Link new device, and scan:")
+	buf := make([]byte, 4096)
+	var all strings.Builder
+	shown := false
+	for {
+		n, rerr := out.Read(buf)
+		all.Write(buf[:n])
+		if !shown && strings.Contains(all.String(), "sgnl://") {
+			line := all.String()[strings.Index(all.String(), "sgnl://"):]
+			if i := strings.IndexAny(line, "\r\n"); i > 0 {
+				fmt.Print(qrText(line[:i]))
+				shown = true
+			}
+		}
+		if rerr != nil {
+			break
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		return fmt.Errorf("Signal was not linked: %v", err)
+	}
+	account := ""
+	if i := strings.Index(all.String(), "Associated with: "); i >= 0 {
+		account = strings.Fields(all.String()[i+len("Associated with: "):])[0]
+	}
+	if account == "" {
+		fmt.Print("Your Signal phone number (+31...): ")
+		l, _ := readLine()
+		account = strings.TrimSpace(l)
+	}
+	if err := os.WriteFile(filepath.Join(bridgeDir(), "signal.account"), []byte(account+"\n"), 0o600); err != nil {
+		return err
+	}
+	uid := fmt.Sprint(os.Getuid())
+	_ = exec.Command("launchctl", "kickstart", "-k", "gui/"+uid+"/io.iraven.msgtui.bridge").Run()
+	fmt.Println("Linked Signal (" + account + "). The bridge serves it now; msgtui shows it after its next start.")
+	return nil
 }

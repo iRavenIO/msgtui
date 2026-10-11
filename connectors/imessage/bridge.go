@@ -33,9 +33,10 @@ type Bridge struct {
 	DB    string // chat.db
 	Token string
 
-	mu   sync.Mutex
-	db   *sql.DB
-	cols map[string]bool // message's columns (they differ by macOS version)
+	mu     sync.Mutex
+	db     *sql.DB
+	signal string          // the linked Signal account, when signal-cli runs
+	cols   map[string]bool // message's columns (they differ by macOS version)
 }
 
 // apple time: nanoseconds (or, before High Sierra, seconds) since 2001.
@@ -116,6 +117,7 @@ func muxOf(b *Bridge) *http.ServeMux {
 	mux.HandleFunc("/v1/send", b.auth(b.send))
 	mux.HandleFunc("/v1/attachment", b.auth(b.attachment))
 	mux.HandleFunc("/v1/ping", b.auth(func(w http.ResponseWriter, r *http.Request) { fmt.Fprintln(w, "ok") }))
+	b.signalRoutes(mux)
 	return mux
 }
 

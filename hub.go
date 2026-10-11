@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gitlab.com/koushamad/msgtui/connectors/imessage"
+	"gitlab.com/koushamad/msgtui/connectors/signal"
 	"gitlab.com/koushamad/msgtui/connectors/telegram"
 	"gitlab.com/koushamad/msgtui/connectors/whatsapp"
 	"gitlab.com/koushamad/msgtui/core"
@@ -34,7 +35,8 @@ type Hub struct {
 func newHub(cfg Config) *Hub {
 	h := &Hub{cfg: cfg, events: make(chan core.Event, 256)}
 	h.conns = []core.Connector{whatsapp.New(dataDir()), telegram.New(dataDir(), telegramApp()),
-		imessage.New(dataDir(), cfg.IMessage, imessageToken(cfg.IMessage))}
+		imessage.New(dataDir(), cfg.IMessage, imessageToken(cfg.IMessage)),
+		signal.New(dataDir(), cfg.IMessage, imessageToken(cfg.IMessage))}
 	for _, s := range slackConnectors() {
 		h.conns = append(h.conns, s)
 	}
