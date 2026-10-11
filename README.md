@@ -1,7 +1,7 @@
 # msgtui
 
 Messages in the terminal: one messenger for every service, looking and
-working like Apple's Messages, with vim's keys. WhatsApp, Telegram and Slack work today.
+working like Apple's Messages, with vim's keys. WhatsApp, Telegram, Slack and Signal (through signal-cli).
 
 - A conversation is a person, not an account: someone's chats on every
   service are one conversation, joined through your contacts (contui).

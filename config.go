@@ -18,11 +18,13 @@ type Config struct {
 	Notify  string // tell new messages: off, susu, or a command
 	Country string // the calling code for numbers written without one
 	Enter   string // "send" (enter sends, alt-enter a new line) or "newline"
+	Signal  string // the linked Signal number (msgtui login signal)
 }
 
 var configKeys = map[string]string{
 	"notify":  "what new messages are told to: off, susu, or a command",
 	"country": "the calling code for local numbers in the contacts (31 for the Netherlands)",
+	"signal":  "the linked Signal number (msgtui login signal sets it)",
 }
 
 func configDir() string  { return fsx.ConfigDir("msgtui") }
@@ -69,6 +71,8 @@ func (c *Config) set(key, val string) error {
 			}
 		}
 		c.Country = v
+	case "signal":
+		c.Signal = val
 	default:
 		return fmt.Errorf("unknown setting %q", key)
 	}

@@ -21,7 +21,7 @@ handles, so writing to Sara offers every way to reach her.
   - iMessage: not done. Apple offers no sign-in for other apps, and a
     helper on the Mac reading Messages' database was not safe enough.
   - Slack: Slack's API with a browser sign-in.
-  - Signal: open (signal-cli on this computer, not through a Mac).
+  - Signal: signal-cli (linked as a device) run by msgtui as a local daemon.
 - **people**: contacts (contui's cache) merged with what each service
   knows. Phone numbers are matched in E.164 form (the country from the
   config for local numbers), emails by address, Telegram and Slack by
@@ -50,4 +50,4 @@ handles, so writing to Sara offers every way to reach her.
 
 1. core, store, people, the WhatsApp connector, the window, media,
    serve, commands; watui retired (its session carried over).
-2. Telegram (done). 3. Slack (done). 4. Signal (open). iMessage: dropped.
+2. Telegram (done). 3. Slack (done). 4. Signal (done). iMessage: dropped.

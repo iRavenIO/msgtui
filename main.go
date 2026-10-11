@@ -15,11 +15,12 @@ import (
 
 var version = "dev"
 
-const usage = `msgtui: Messages in the terminal, for WhatsApp, Telegram and Slack
+const usage = `msgtui: Messages in the terminal, for WhatsApp, Telegram, Slack and Signal
 
   msgtui                          the window (the first time: link WhatsApp with its code)
   msgtui login telegram           link Telegram (a code to scan with the phone)
   msgtui login slack              link a Slack workspace (again for more)
+  msgtui login signal             link Signal (needs signal-cli; a code to scan with the phone)
   msgtui serve                    stay connected in the background (the window takes over)
   msgtui unread [--json]          conversations with unread messages, and those messages
   msgtui chats [QUERY] [--json]   conversations, newest first

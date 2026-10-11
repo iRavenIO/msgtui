@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	signalc "gitlab.com/koushamad/msgtui/connectors/signal"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strconv"
 	"strings"
@@ -43,9 +45,11 @@ func loginCmd(args []string) error {
 	switch which {
 	case "slack":
 		return loginSlack()
+	case "signal":
+		return loginSignal()
 	case "telegram":
 	default:
-		return errors.New("msgtui login telegram|slack (WhatsApp links in the window: open msgtui and scan its code)")
+		return errors.New("msgtui login telegram|slack|signal (WhatsApp links in the window: open msgtui and scan its code)")
 	}
 	lock, err := sessionForWindow() // the background steps aside meanwhile
 	if err != nil {
@@ -118,4 +122,65 @@ func qrText(s string) string {
 		b.WriteRune('\n')
 	}
 	return b.String()
+}
+
+// loginSignal links signal-cli as a device of the phone's Signal.
+func loginSignal() error {
+	bin := signalc.CLI()
+	if bin == "" {
+		return errors.New("signal-cli is not installed (Arch: yay -S signal-cli; macOS: brew install signal-cli)")
+	}
+	lock, err := sessionForWindow() // the background steps aside meanwhile
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	cmd := exec.Command(bin, "link", "-n", "msgtui")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	fmt.Println("Link Signal")
+	fmt.Println()
+	fmt.Println("On the phone: Signal > Settings > Linked devices > Link new device, and scan:")
+	var all strings.Builder
+	shown := false
+	buf := make([]byte, 4096)
+	for {
+		n, rerr := out.Read(buf)
+		all.Write(buf[:n])
+		if text := all.String(); !shown && strings.Contains(text, "sgnl://") {
+			line := text[strings.Index(text, "sgnl://"):]
+			if i := strings.IndexAny(line, "\r\n"); i > 0 {
+				fmt.Print(qrText(line[:i]))
+				shown = true
+			}
+		}
+		if rerr != nil {
+			break
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		return fmt.Errorf("Signal was not linked: %v", err)
+	}
+	account := ""
+	if i := strings.Index(all.String(), "Associated with: "); i >= 0 {
+		if f := strings.Fields(all.String()[i+len("Associated with: "):]); len(f) > 0 {
+			account = f[0]
+		}
+	}
+	if account == "" {
+		fmt.Print("Your Signal phone number (+31...): ")
+		l, _ := readLine()
+		account = strings.TrimSpace(l)
+	}
+	if err := setConfigValue("signal", account); err != nil {
+		return err
+	}
+	fmt.Println("Linked Signal (" + account + "). msgtui shows it now; messages come from here on (Signal keeps no history).")
+	return nil
 }
