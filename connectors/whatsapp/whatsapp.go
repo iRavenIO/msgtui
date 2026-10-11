@@ -549,7 +549,7 @@ func (c *Connector) live(v *events.Message) {
 	m.Unread = !m.FromMe
 	if c.add(m) {
 		mm := m.Message
-		c.emit(core.Event{Type: core.EvMessage, Message: &mm})
+		c.emit(core.Event{Type: core.EvMessage, Message: &mm, New: time.Since(m.Time) < 5*time.Minute})
 	}
 	c.emit(core.Event{Type: core.EvChats})
 }

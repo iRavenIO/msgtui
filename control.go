@@ -1,0 +1,287 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"gitlab.com/koushamad/msgtui/core"
+	"gitlab.com/koushamad/msgtui/people"
+)
+
+// The commands for scripts and assistants (susu): unread, chats, read,
+// send, people. They ask the running msgtui (the window or msgtui serve)
+// through a socket only you can open; reading works without it too, from
+// what was saved. Reading never marks anything read.
+
+type request struct {
+	Cmd   string `json:"cmd"`
+	Chat  string `json:"chat,omitempty"`
+	Text  string `json:"text,omitempty"`
+	Path  string `json:"path,omitempty"`
+	Kind  string `json:"kind,omitempty"`
+	Via   string `json:"via,omitempty"`
+	Query string `json:"query,omitempty"`
+	N     int    `json:"n,omitempty"`
+}
+
+type response struct {
+	Threads []threadOut `json:"threads,omitempty"`
+	Error   string      `json:"error,omitempty"`
+}
+
+type threadOut struct {
+	Key      string       `json:"key"`
+	Name     string       `json:"name"`
+	Group    bool         `json:"group,omitempty"`
+	Services []string     `json:"services"`
+	Unread   int          `json:"unread"`
+	Last     time.Time    `json:"last"`
+	Messages []messageOut `json:"messages,omitempty"`
+}
+
+type messageOut struct {
+	ID      string    `json:"id"`
+	Service string    `json:"service"`
+	From    string    `json:"from"`
+	FromMe  bool      `json:"from_me,omitempty"`
+	Time    time.Time `json:"time"`
+	Kind    string    `json:"kind"`
+	Text    string    `json:"text,omitempty"`
+	Media   string    `json:"media,omitempty"`
+	Unread  bool      `json:"unread,omitempty"`
+}
+
+func controlSocket() string {
+	dir := os.Getenv("XDG_RUNTIME_DIR")
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	return filepath.Join(dir, "msgtui", "control.sock")
+}
+
+func startControl(h *Hub) {
+	path := controlSocket()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return
+	}
+	_ = os.Chmod(filepath.Dir(path), 0o700)
+	if c, err := net.DialTimeout("unix", path, 300*time.Millisecond); err == nil {
+		c.Close()
+		return
+	}
+	os.Remove(path)
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return
+	}
+	_ = os.Chmod(path, 0o600)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go serveConn(h, conn)
+		}
+	}()
+}
+
+func serveConn(h *Hub, conn net.Conn) {
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Minute))
+	var req request
+	if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&req); err != nil {
+		return
+	}
+	resp := answer(h, req)
+	_ = json.NewEncoder(conn).Encode(resp)
+}
+
+// answer does a request with the hub.
+func answer(h *Hub, req request) response {
+	threads := h.Threads()
+	switch req.Cmd {
+	case "unread":
+		var out []threadOut
+		for _, t := range threads {
+			if t.Unread == 0 || t.Muted {
+				continue
+			}
+			to := describe(t)
+			msgs := h.Messages(t)
+			for _, m := range msgs {
+				if m.Unread {
+					to.Messages = append(to.Messages, messageOf(m))
+				}
+			}
+			if len(to.Messages) > 10 {
+				to.Messages = to.Messages[len(to.Messages)-10:]
+			}
+			out = append(out, to)
+		}
+		return response{Threads: out}
+	case "chats":
+		var out []threadOut
+		q := strings.ToLower(req.Query)
+		for _, t := range threads {
+			if q != "" && !strings.Contains(strings.ToLower(t.Title), q) {
+				continue
+			}
+			out = append(out, describe(t))
+			if req.N > 0 && len(out) >= req.N {
+				break
+			}
+		}
+		return response{Threads: out}
+	case "read":
+		t, err := findThread(threads, req.Chat)
+		if err != nil {
+			return response{Error: err.Error()}
+		}
+		to := describe(t)
+		msgs := h.Messages(t)
+		n := req.N
+		if n <= 0 {
+			n = 20
+		}
+		if len(msgs) > n {
+			msgs = msgs[len(msgs)-n:]
+		}
+		for _, m := range msgs {
+			to.Messages = append(to.Messages, messageOf(m))
+		}
+		return response{Threads: []threadOut{to}}
+	case "send":
+		t, err := findThread(threads, req.Chat)
+		if err != nil {
+			return response{Error: err.Error()}
+		}
+		if len(t.Chats) == 0 {
+			return response{Error: "no way to reach " + t.Title}
+		}
+		chat := t.Chats[0]
+		if req.Via != "" {
+			found := false
+			for _, c := range t.Chats {
+				if strings.EqualFold(string(c.Service), req.Via) {
+					chat, found = c, true
+				}
+			}
+			if !found {
+				return response{Error: t.Title + " is not on " + req.Via}
+			}
+		}
+		out := core.Outgoing{Text: req.Text, Kind: core.Text}
+		if req.Path != "" {
+			out = core.Outgoing{Text: req.Text, Kind: core.Kind(req.Kind), Path: req.Path}
+			if out.Kind == "" {
+				out.Kind = kindOfFile(req.Path)
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		m, err := h.Send(ctx, chat, out)
+		if err != nil {
+			return response{Error: err.Error()}
+		}
+		to := describe(t)
+		to.Messages = []messageOut{messageOf(m)}
+		return response{Threads: []threadOut{to}}
+	}
+	return response{Error: "unknown request " + req.Cmd}
+}
+
+func describe(t people.Thread) threadOut {
+	var svc []string
+	for _, s := range t.Services() {
+		svc = append(svc, string(s))
+	}
+	return threadOut{Key: t.Key, Name: t.Title, Group: t.Group(), Services: svc, Unread: t.Unread, Last: t.Last}
+}
+
+func messageOf(m core.Message) messageOut {
+	from := firstOf(m.From.Name, m.From.Phone, m.From.ID)
+	if m.FromMe {
+		from = "me"
+	}
+	return messageOut{ID: m.ID, Service: string(m.Service), From: from, FromMe: m.FromMe, Time: m.Time,
+		Kind: string(m.Kind), Text: m.Text, Media: mediaLabel(m), Unread: m.Unread}
+}
+
+// findThread: by key, exact name, or the one name that contains it.
+func findThread(threads []people.Thread, ref string) (people.Thread, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return people.Thread{}, errors.New("which conversation? a name (msgtui chats lists them)")
+	}
+	var partial []people.Thread
+	for _, t := range threads {
+		if t.Key == ref || strings.EqualFold(t.Title, ref) {
+			return t, nil
+		}
+		for _, c := range t.Chats {
+			if c.ID == ref {
+				return t, nil
+			}
+		}
+		if strings.Contains(strings.ToLower(t.Title), strings.ToLower(ref)) {
+			partial = append(partial, t)
+		}
+	}
+	switch len(partial) {
+	case 1:
+		return partial[0], nil
+	case 0:
+		return people.Thread{}, fmt.Errorf("no conversation %q", ref)
+	}
+	var names []string
+	for i, t := range partial {
+		if i == 5 {
+			names = append(names, "...")
+			break
+		}
+		names = append(names, t.Title)
+	}
+	return people.Thread{}, fmt.Errorf("%q could be %s; say which", ref, strings.Join(names, ", "))
+}
+
+// ask sends a request to the running msgtui; without one, reading uses
+// what was saved.
+func ask(req request) (response, error) {
+	conn, err := net.DialTimeout("unix", controlSocket(), time.Second)
+	if err != nil {
+		if req.Cmd == "send" {
+			return response{}, errors.New("msgtui is not running: open it, or run msgtui serve")
+		}
+		cfg, err := loadConfig()
+		if err != nil {
+			return response{}, err
+		}
+		h := newHub(cfg)
+		h.Load()
+		return answer(h, req), nil
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Minute))
+	if err := json.NewEncoder(conn).Encode(req); err != nil {
+		return response{}, err
+	}
+	var resp response
+	data, err := io.ReadAll(conn)
+	if err != nil {
+		return response{}, err
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return response{}, err
+	}
+	return resp, nil
+}

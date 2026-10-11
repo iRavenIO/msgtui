@@ -1,0 +1,103 @@
+package main
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"gitlab.com/koushamad/tuikit/fsx"
+	"gitlab.com/koushamad/tuikit/notify"
+)
+
+// The config file: ~/.config/msgtui/config, "key = value" lines.
+
+type Config struct {
+	Notify  string // tell new messages: off, susu, or a command
+	Country string // the calling code for numbers written without one
+	Enter   string // "send" (enter sends, alt-enter a new line) or "newline"
+}
+
+var configKeys = map[string]string{
+	"notify":  "what new messages are told to: off, susu, or a command",
+	"country": "the calling code for local numbers in the contacts (31 for the Netherlands)",
+}
+
+func configDir() string  { return fsx.ConfigDir("msgtui") }
+func configPath() string { return filepath.Join(configDir(), "config") }
+func dataDir() string    { return fsx.DataDir("msgtui") }
+func mediaDir() string   { return filepath.Join(dataDir(), "media") }
+
+func loadConfig() (Config, error) {
+	cfg := Config{Country: "31"}
+	f, err := os.Open(configPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return cfg, nil
+	}
+	if err != nil {
+		return cfg, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for n := 1; sc.Scan(); n++ {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, _ := strings.Cut(line, "=")
+		if err := cfg.set(strings.TrimSpace(k), strings.TrimSpace(v)); err != nil {
+			return cfg, fmt.Errorf("%s line %d: %v", configPath(), n, err)
+		}
+	}
+	return cfg, sc.Err()
+}
+
+func (c *Config) set(key, val string) error {
+	switch key {
+	case "notify":
+		if err := notify.Valid(val); err != nil {
+			return err
+		}
+		c.Notify = val
+	case "country":
+		v := strings.TrimPrefix(val, "+")
+		for _, r := range v {
+			if r < '0' || r > '9' {
+				return fmt.Errorf("country is a calling code like 31, not %q", val)
+			}
+		}
+		c.Country = v
+	default:
+		return fmt.Errorf("unknown setting %q", key)
+	}
+	return nil
+}
+
+func setConfigValue(key, val string) error {
+	if _, ok := configKeys[key]; !ok {
+		return fmt.Errorf("unknown setting %q", key)
+	}
+	probe := Config{}
+	if err := probe.set(key, val); err != nil {
+		return err
+	}
+	data, _ := os.ReadFile(configPath())
+	var out []string
+	for _, line := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
+		if k, _, ok := strings.Cut(line, "="); ok && strings.TrimSpace(k) == key {
+			continue
+		}
+		if line != "" {
+			out = append(out, line)
+		}
+	}
+	if val != "" {
+		out = append(out, key+" = "+val)
+	}
+	if err := os.MkdirAll(configDir(), 0o700); err != nil {
+		return err
+	}
+	return fsx.WriteFileAtomic(configPath(), []byte(strings.Join(out, "\n")+"\n"), 0o600)
+}

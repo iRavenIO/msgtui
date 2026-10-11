@@ -176,6 +176,7 @@ type Event struct {
 	Type    EventType
 	Service Service
 	Message *Message
+	New     bool // a message that has just come (not history, not a change)
 	ChatID  string
 	State   State
 }
