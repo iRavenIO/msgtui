@@ -182,6 +182,13 @@ func tellIncoming(h *Hub, m core.Message) {
 	if !notify.On(setting) {
 		return
 	}
+	for _, t := range h.Threads() {
+		for _, c := range t.Chats {
+			if c.Service == m.Service && c.ID == m.ChatID && private(t.Key) {
+				return // hidden or ignored: never told
+			}
+		}
+	}
 	who := firstOf(m.From.Name, m.From.Phone, "someone")
 	where, personal := "", true
 	known := false

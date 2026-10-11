@@ -135,7 +135,12 @@ type model struct {
 	placed []placed        // the pictures of the frame being drawn
 }
 
-var tabNames = []string{"Favourites", "People", "Groups", "Channels"}
+var tabNames = []string{"Favourites", "People", "Groups", "Channels", "Hidden", "Ignored"}
+
+const (
+	tabHidden  = 4
+	tabIgnored = 5
+)
 
 func favsPath() string { return filepath.Join(dataDir(), "favourites.json") }
 
@@ -163,6 +168,15 @@ func (m *model) saveFavs() {
 
 // inTab says whether a conversation belongs to a tab.
 func (m *model) inTab(t people.Thread, tab int) bool {
+	hidden, ignored := loadLists()
+	switch {
+	case tab == tabHidden:
+		return hidden[t.Key]
+	case tab == tabIgnored:
+		return ignored[t.Key] && !hidden[t.Key]
+	case hidden[t.Key] || ignored[t.Key]:
+		return false
+	}
 	switch tab {
 	case 0:
 		return m.favs[t.Key]
@@ -219,8 +233,53 @@ func (m *model) openKey(key string) tea.Cmd {
 	return nil
 }
 
+// toggleList hides (or ignores) the selected or open conversation, or
+// brings it back.
+func (m *model) toggleList(ignore bool) {
+	t, ok := m.selected()
+	if m.focus == paneConv {
+		t, ok = m.current()
+	}
+	if !ok {
+		return
+	}
+	hidden, ignored := loadLists()
+	h, i := copySet(hidden), copySet(ignored)
+	set, word := h, "Hidden"
+	if ignore {
+		set, word = i, "Ignored"
+	}
+	if set[t.Key] {
+		delete(set, t.Key)
+		m.setStatus(t.Title+" is back in its tab", false)
+	} else {
+		set[t.Key] = true
+		m.setStatus(fmt.Sprintf("%s %s (g%s shows them); susu is not told about it", word, t.Title, strings.ToLower(word[:1])), false)
+		if m.open == t.Key {
+			m.open, m.focus = "", paneList
+		}
+	}
+	if err := saveLists(h, i); err != nil {
+		m.setStatus(err.Error(), true)
+	}
+	m.applyFilter(m.keepKey())
+}
+
+func copySet(in map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+// setTab goes to a tab: the four, or Hidden and Ignored after them.
 func (m *model) setTab(i int) {
-	m.tab = (i + len(tabNames)) % len(tabNames)
+	n := 4
+	if m.tab >= 4 || i >= 4 {
+		n = len(tabNames)
+	}
+	m.tab = (i + n) % n
 	m.sel, m.top = 0, 0
 	m.applyFilter("")
 }
@@ -457,10 +516,18 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		m.pendingG = false
 		switch s {
 		case "t": // vim's next tab
-			m.setTab(m.tab + 1)
+			m.setTab((m.tab + 1) % 4)
 			return nil
 		case "T":
-			m.setTab(m.tab - 1)
+			m.setTab((m.tab + 3) % 4)
+			return nil
+		case "h": // the hidden ones
+			m.setTab(tabHidden)
+			m.focus = paneList
+			return nil
+		case "i": // the ignored ones
+			m.setTab(tabIgnored)
+			m.focus = paneList
 			return nil
 		}
 		if s == "g" {
@@ -493,6 +560,12 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		return nil
 	case "f":
 		m.toggleFav()
+		return nil
+	case "H":
+		m.toggleList(false)
+		return nil
+	case "I":
+		m.toggleList(true)
 		return nil
 	case "tab":
 		if m.focus == paneList {

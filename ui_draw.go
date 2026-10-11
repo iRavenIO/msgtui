@@ -94,7 +94,7 @@ func (m *model) View() string {
 func (m *model) drawToolbar(cv *ui.Canvas) {
 	unread := 0
 	for _, t := range m.threads {
-		if t.Unread > 0 && !t.Muted {
+		if t.Unread > 0 && !t.Muted && !private(t.Key) {
 			unread++
 		}
 	}

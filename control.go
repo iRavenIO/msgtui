@@ -31,6 +31,7 @@ type request struct {
 	Via   string `json:"via,omitempty"`
 	Query string `json:"query,omitempty"`
 	N     int    `json:"n,omitempty"`
+	All   bool   `json:"all,omitempty"` // hidden and ignored too (for the person, never for assistants)
 }
 
 type response struct {
@@ -108,7 +109,12 @@ func serveConn(h *Hub, conn net.Conn) {
 
 // answer does a request with the hub.
 func answer(h *Hub, req request) response {
-	threads := h.Threads()
+	var threads []people.Thread
+	for _, t := range h.Threads() {
+		if req.All || !private(t.Key) {
+			threads = append(threads, t)
+		}
+	}
 	switch req.Cmd {
 	case "unread":
 		var out []threadOut

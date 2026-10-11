@@ -254,3 +254,36 @@ func TestSessionHandover(t *testing.T) {
 	}
 	win.Close()
 }
+
+func TestHiddenAndIgnored(t *testing.T) {
+	os.Remove(favsPath()) // another test left a favourite
+	m, _ := world(t)
+	os.Remove(listsPath())
+	defer os.Remove(listsPath())
+	keys(m, "H") // hide Sara
+	for _, x := range m.shown {
+		if x.Title == "Sara Ahmadi" {
+			t.Fatal("hidden, she should leave the People tab")
+		}
+	}
+	keys(m, "g", "h")
+	if m.tab != tabHidden || !strings.Contains(m.View(), "Sara Ahmadi") {
+		t.Fatalf("gh: tab %d shown %d\n%s", m.tab, len(m.shown), m.View())
+	}
+	if r := answer(m.hub, request{Cmd: "unread"}); len(r.Threads) != 0 {
+		t.Fatalf("an assistant sees a hidden conversation: %+v", r.Threads)
+	}
+	if r := answer(m.hub, request{Cmd: "chats", All: true}); len(r.Threads) != 2 {
+		t.Fatalf("--all: %+v", r.Threads)
+	}
+	keys(m, "H") // back
+	keys(m, "3", "I") // ignore Family
+	keys(m, "g", "i")
+	if m.tab != tabIgnored || !strings.Contains(m.View(), "Family") {
+		t.Fatalf("gi:\n%s", m.View())
+	}
+	keys(m, "1", "2")
+	if !strings.Contains(m.View(), "Sara Ahmadi") {
+		t.Fatal("Sara should be back")
+	}
+}

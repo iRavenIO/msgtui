@@ -29,7 +29,8 @@ const usage = `msgtui: Messages in the terminal, for WhatsApp, Telegram, Slack a
   msgtui config [KEY [VALUE]]     notify (off, susu, a command), country (31)
 
 A conversation is a person (with every service they are on) or a group;
-NAME is its name, or a part of one.
+NAME is its name, or a part of one. Hidden and ignored conversations are
+left out unless --all (and never told to susu).
 `
 
 func main() {
@@ -87,12 +88,13 @@ func remoteCmd(out io.Writer, cmd string, args []string) error {
 	asJSON := fs.Bool("json", false, "")
 	via := fs.String("via", "", "")
 	file := fs.String("file", "", "")
+	all := fs.Bool("all", false, "")
 	fs.SetOutput(io.Discard)
 	rest, err := cli.ParseArgs(fs, args)
 	if err != nil {
 		return err
 	}
-	req := request{Cmd: cmd}
+	req := request{Cmd: cmd, All: *all}
 	switch cmd {
 	case "chats":
 		req.Query = strings.Join(rest, " ")

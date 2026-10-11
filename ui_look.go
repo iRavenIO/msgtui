@@ -140,11 +140,14 @@ func (m *model) avatarArrived() {
 // Groups, Channels, with a dot where something is unread.
 func (m *model) drawTabs(cv *ui.Canvas, x, y, w int) {
 	labels := []string{"★ Favourites", "People", "Groups", "Channels"}
+	if m.tab >= 4 {
+		labels = []string{"‹ back", tabNames[m.tab]}
+	}
 	need := 0
 	for _, l := range labels {
 		need += runewidth.StringWidth(l) + 2
 	}
-	if need > w-2 {
+	if need > w-2 && m.tab < 4 {
 		labels = []string{"★ Favs", "People", "Groups", "Channels"}
 		need = 0
 		for _, l := range labels {
@@ -176,15 +179,19 @@ func (m *model) drawTabs(cv *ui.Canvas, x, y, w int) {
 			seg = x + w - 1 - sx
 		}
 		st := ui.Style{BG: track, Faint: true}
-		if i == m.tab {
+		idx := i
+		if m.tab >= 4 {
+			idx = map[int]int{0: 1, 1: m.tab}[i] // back to People, or this one
+		}
+		if idx == m.tab {
 			st = ui.Style{BG: m.theme.Accent(), FG: "#FFFFFF", Bold: true}
 			cv.Fill(sx, y, seg, 1, st)
 		}
 		cv.Text(sx+(seg-lw)/2, y, l, st, seg)
-		if unread[i] && i != m.tab {
+		if unread[i] && idx != m.tab && m.tab < 4 {
 			cv.Set(sx+(seg-lw)/2+lw, y, '•', ui.Style{BG: track, FG: m.theme.Accent(), Bold: true})
 		}
-		m.addHit(hit{x: sx, y: y, w: seg, h: 1, kind: hitTab, index: i})
+		m.addHit(hit{x: sx, y: y, w: seg, h: 1, kind: hitTab, index: idx})
 		sx += seg
 	}
 }
@@ -268,7 +275,8 @@ func (m *model) drawList(cv *ui.Canvas, x, y, w, h int) {
 		m.addHit(hit{x: x, y: ly, w: w, h: rowH, kind: hitThread, index: idx})
 	}
 	if len(m.shown) == 0 {
-		msg := map[int]string{0: "No favourites yet: f on a conversation", 1: "No people here", 2: "No groups", 3: "No channels"}[m.tab]
+		msg := map[int]string{0: "No favourites yet: f on a conversation", 1: "No people here", 2: "No groups", 3: "No channels",
+			4: "Nothing hidden: H hides a conversation", 5: "Nothing ignored: I ignores a conversation"}[m.tab]
 		if m.filter != "" {
 			msg = "Nobody called " + m.filter
 		}
