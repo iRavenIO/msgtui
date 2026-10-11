@@ -38,7 +38,7 @@ snapshot:
   variables:
     GIT_DEPTH: 0
   script:
-    - goreleaser release --snapshot --clean
+    - goreleaser release --snapshot --clean --parallelism 1
   artifacts:
     paths: [dist/*.tar.gz, dist/*.deb, dist/*.rpm, dist/*.apk, dist/*.pkg.tar.zst, dist/checksums.txt]
     expire_in: 1 week
@@ -55,7 +55,7 @@ release:
     GIT_DEPTH: 0
     GITLAB_TOKEN: $CI_JOB_TOKEN
   script:
-    - goreleaser release --clean
+    - goreleaser release --clean --parallelism 1
   rules:
     - if: $CI_COMMIT_TAG =~ /^v/
 
