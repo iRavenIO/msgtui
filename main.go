@@ -15,9 +15,10 @@ import (
 
 var version = "dev"
 
-const usage = `msgtui: Messages in the terminal, for WhatsApp (and soon Telegram, iMessage, Slack, Signal)
+const usage = `msgtui: Messages in the terminal, for WhatsApp and Telegram (and soon iMessage, Slack, Signal)
 
   msgtui                          the window (the first time: link WhatsApp with its code)
+  msgtui login telegram           link Telegram (a code to scan with the phone)
   msgtui serve                    stay connected in the background (the window takes over)
   msgtui unread [--json]          conversations with unread messages, and those messages
   msgtui chats [QUERY] [--json]   conversations, newest first
@@ -52,6 +53,8 @@ func dispatch(cmd string, args []string, out io.Writer) error {
 		return nil
 	case "serve":
 		return serve()
+	case "login":
+		return loginCmd(args)
 	case "config":
 		return configCmd(out, args)
 	case "unread", "chats", "read", "send":

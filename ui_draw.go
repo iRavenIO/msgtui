@@ -112,7 +112,7 @@ func (m *model) drawToolbar(cv *ui.Canvas) {
 	}
 	// each service's state, on the right
 	x := m.w - 1
-	for _, s := range []core.Service{core.WhatsApp} {
+	for _, s := range []core.Service{core.Telegram, core.WhatsApp} {
 		state := m.states[s]
 		label := s.Name()
 		dot := ui.Style{FG: s.Color()}

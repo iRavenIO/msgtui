@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"gitlab.com/koushamad/msgtui/connectors/telegram"
 	"gitlab.com/koushamad/msgtui/connectors/whatsapp"
 	"gitlab.com/koushamad/msgtui/core"
 	"gitlab.com/koushamad/msgtui/people"
@@ -31,7 +32,7 @@ type Hub struct {
 
 func newHub(cfg Config) *Hub {
 	h := &Hub{cfg: cfg, events: make(chan core.Event, 256)}
-	h.conns = []core.Connector{whatsapp.New(dataDir())}
+	h.conns = []core.Connector{whatsapp.New(dataDir()), telegram.New(dataDir(), telegramApp())}
 	h.book = people.Load(cfg.Country)
 	return h
 }
