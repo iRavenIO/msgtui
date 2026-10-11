@@ -124,7 +124,7 @@ func (m *model) drawToolbar(cv *ui.Canvas) {
 			continue // a service that is not linked is not shown
 		}
 		label := s.Name()
-		dot := ui.Style{FG: s.Color()}
+		dot := ui.Style{FG: m.theme.mine(s)}
 		if !state.Connected {
 			dot = ui.Style{FG: m.theme.Line()}
 			if state.Text != "" {
@@ -132,7 +132,7 @@ func (m *model) drawToolbar(cv *ui.Canvas) {
 			}
 		}
 		x -= runewidth.StringWidth(label) + 2
-		cv.Set(x, 0, '●', dot)
+		cv.Text(x, 0, serviceIcon(s), dot, 1)
 		cv.Text(x+2, 0, label, ui.Style{Faint: true}, m.w-x-2)
 	}
 }
@@ -396,12 +396,23 @@ func (m *model) drawConfirm(cv *ui.Canvas) {
 
 func helpLines() [][2]string {
 	return [][2]string{
+		{"#", "Tabs"},
+		{"1 2 3 4", "Favourites, People, Groups, Channels (or click a tab)"},
+		{"gt  gT", "the next / previous tab (as in vim)"},
+		{"f", "make the conversation a favourite, or not"},
+		{"H", "hide the conversation (again: bring it back)"},
+		{"gh", "the hidden conversations"},
+		{"I", "ignore the conversation (again: bring it back)"},
+		{"gi", "the ignored conversations"},
+		{"", "hidden and ignored ones are never told to susu"},
+		{"", ""},
 		{"#", "Conversations"},
 		{"j k  ↓ ↑", "the next / previous conversation"},
 		{"gg  G", "the first / the last"},
+		{"ctrl-d  ctrl-u", "half a page down / up"},
 		{"enter  l  tab", "open it (marks it read)"},
 		{"n", "the next conversation with unread messages"},
-		{"/", "find a person or a group as you type"},
+		{"/", "find a person, a group or a channel in every tab"},
 		{"i", "write to the selected conversation"},
 		{"", ""},
 		{"#", "In a conversation"},
@@ -421,20 +432,35 @@ func helpLines() [][2]string {
 		{"p", "play a voice message or audio (again: stop)"},
 		{"S", "save it to Downloads"},
 		{"ctrl-r", "record a voice message: enter sends, esc drops"},
-		{":photo PATH", "send a photo (tab completes the path); :video, :file, :voice"},
+		{"", "photos show in the message where the terminal draws pictures (foot)"},
 		{"", ""},
 		{"#", "Writing"},
 		{"enter", "send"},
 		{"esc", "stop writing (the text stays)"},
 		{"ctrl-t", "the other service"},
+		{"ctrl-r", "a voice message instead"},
 		{"", ""},
 		{"#", "Commands (: as in vim; tab or ↑↓ choose, enter takes)"},
 		{":open NAME", "open a conversation by name (the menu lists them)"},
-		{":photo :video :file PATH", "send a file of that kind"},
+		{":photo :video :file PATH", "send a file of that kind (tab completes the path)"},
 		{":voice", "record a voice message"},
+		{":via SERVICE", "write by this service"},
 		{":read", "mark the conversation read"},
-		{":set notify susu", "tell new messages to susu"},
+		{":older", "ask for older messages"},
+		{":set notify susu", "tell new messages to susu (country, signal ...)"},
+		{":help", "this help"},
 		{":q", "quit"},
+		{"", ""},
+		{"#", "Linking, in the terminal"},
+		{"msgtui", "WhatsApp: the window shows the code to scan"},
+		{"msgtui login telegram", "a code to scan in Telegram > Devices"},
+		{"msgtui login slack", "a Slack workspace (again for more)"},
+		{"msgtui login signal", "a code to scan in Signal > Linked devices"},
+		{"msgtui serve", "connected in the background (the window takes over)"},
+		{"", ""},
+		{"#", "Look"},
+		{"", "colours follow the Omarchy theme; MSGTUI_THEME=apple for Apple's"},
+		{"", "icons are Nerd Font ones; MSGTUI_ICONS=plain for none"},
 	}
 }
 

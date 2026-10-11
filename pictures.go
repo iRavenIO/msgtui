@@ -110,14 +110,15 @@ func probeSixel() bool {
 	return false
 }
 
-// sixelOf is a picture file as a round Sixel image of cols x rows cells.
-func (p *pictures) sixelOf(path string, cols, rows int) string {
+// sixelOf is a picture file as a round Sixel image of cols x rows cells
+// (a photo: its own shape, filling the cells).
+func (p *pictures) sixelOf(path string, cols, rows int, rect bool) string {
 	side := min(cols*p.cellW, rows*p.cellH)
 	side -= side % 6
 	if side < 12 {
 		return ""
 	}
-	key := fmt.Sprintf("%s@%d", path, side)
+	key := fmt.Sprintf("%s@%d/%v", path, side, rect)
 	p.mu.Lock()
 	if s, ok := p.cache[key]; ok {
 		p.mu.Unlock()
@@ -127,7 +128,13 @@ func (p *pictures) sixelOf(path string, cols, rows int) string {
 	s := ""
 	if f, err := os.Open(path); err == nil {
 		if img, _, err := image.Decode(f); err == nil {
-			s = encodeRound(img, side)
+			if rect {
+				pw, ph := cols*p.cellW, rows*p.cellH
+				ph -= ph % 6
+				s = encodeRect(img, pw, ph)
+			} else {
+				s = encodeRound(img, side)
+			}
 		}
 		f.Close()
 	}
@@ -170,6 +177,7 @@ func encodeRound(img image.Image, side int) string {
 type placed struct {
 	x, y, cols, rows int
 	path             string
+	rect             bool // a photo: as it is, rounded corners only
 }
 
 // overlay draws the pictures on the frame (see the top of the file).
@@ -179,7 +187,7 @@ func (p *pictures) overlay(frame string, pics []placed) string {
 	}
 	lines := strings.Split(frame, "\n")
 	for _, pic := range pics {
-		data := p.sixelOf(pic.path, pic.cols, pic.rows)
+		data := p.sixelOf(pic.path, pic.cols, pic.rows, pic.rect)
 		last := pic.y + pic.rows - 1
 		if data == "" || pic.y < 0 || last >= len(lines) {
 			continue
@@ -192,4 +200,53 @@ func (p *pictures) overlay(frame string, pics []placed) string {
 		lines[last] += "\x1b7" + fmt.Sprintf("\x1b[%d;%dH", pic.y+1, pic.x+1) + data + marker + "\x1b8"
 	}
 	return strings.Join(lines, "\n")
+}
+
+// encodeRect fits a photo into pw x ph pixels (keeping its shape, centred)
+// with softly rounded corners.
+func encodeRect(img image.Image, pw, ph int) string {
+	b := img.Bounds()
+	if b.Dx() == 0 || b.Dy() == 0 || pw < 12 || ph < 12 {
+		return ""
+	}
+	w, h := pw, pw*b.Dy()/b.Dx()
+	if h > ph {
+		h, w = ph, ph*b.Dx()/b.Dy()
+	}
+	h -= h % 6
+	if w < 6 || h < 6 {
+		return ""
+	}
+	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
+	xdraw.CatmullRom.Scale(dst, dst.Bounds(), img, b, xdraw.Src, nil)
+	rad := float64(min(w, h)) / 10
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			cx, cy := -1.0, -1.0
+			switch {
+			case float64(x) < rad && float64(y) < rad:
+				cx, cy = rad, rad
+			case float64(x) >= float64(w)-rad && float64(y) < rad:
+				cx, cy = float64(w)-rad, rad
+			case float64(x) < rad && float64(y) >= float64(h)-rad:
+				cx, cy = rad, float64(h)-rad
+			case float64(x) >= float64(w)-rad && float64(y) >= float64(h)-rad:
+				cx, cy = float64(w)-rad, float64(h)-rad
+			}
+			if cx >= 0 {
+				dx, dy := float64(x)+0.5-cx, float64(y)+0.5-cy
+				if dx*dx+dy*dy > rad*rad {
+					dst.SetNRGBA(x, y, color.NRGBA{})
+				}
+			}
+		}
+	}
+	var buf bytes.Buffer
+	enc := sixel.NewEncoder(&buf)
+	enc.Transparent = true
+	enc.Dither = true
+	if err := enc.Encode(dst); err != nil {
+		return ""
+	}
+	return strings.TrimRight(buf.String(), "\n")
 }

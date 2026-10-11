@@ -94,7 +94,7 @@ type model struct {
 	hub   *Hub
 	now   func() time.Time
 	mode  ui.ColorMode
-	theme ui.Theme
+	theme palette
 	w, h  int
 
 	threads []people.Thread
@@ -300,7 +300,7 @@ func newModel(cfg Config, hub *Hub, now func() time.Time, mode ui.ColorMode, dar
 	in.Prompt = ""
 	in.Placeholder = "Message"
 	in.CharLimit = 8000
-	m := &model{cfg: cfg, hub: hub, now: now, mode: mode, theme: ui.Theme{Dark: dark}, input: in,
+	m := &model{cfg: cfg, hub: hub, now: now, mode: mode, theme: newPalette(dark), input: in,
 		msgSel: -1, hits: &[]hit{}, states: map[core.Service]core.State{}, favs: loadFavs(), pics: &pictures{}, tab: 1}
 	if len(m.favs) > 0 {
 		m.tab = 0

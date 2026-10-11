@@ -142,7 +142,7 @@ func runCmd(m *model, cmd tea.Cmd) {
 func TestWindowListAndConversation(t *testing.T) {
 	m, wa := world(t)
 	s := m.View()
-	for _, want := range []string{"Messages", "★ Fav", "People", "Groups", "Channels", "Sara Ahmadi", "🎤 Voice message 0:12", " 2 ", "Choose a conversation"} {
+	for _, want := range []string{"Messages", "Favs", "People", "Groups", "Channels", "Sara Ahmadi", "🎤 Voice message 0:12", " 2 ", "Choose a conversation"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the list lacks %q\n%s", want, s)
 		}
@@ -276,7 +276,7 @@ func TestHiddenAndIgnored(t *testing.T) {
 	if r := answer(m.hub, request{Cmd: "chats", All: true}); len(r.Threads) != 2 {
 		t.Fatalf("--all: %+v", r.Threads)
 	}
-	keys(m, "H") // back
+	keys(m, "H")      // back
 	keys(m, "3", "I") // ignore Family
 	keys(m, "g", "i")
 	if m.tab != tabIgnored || !strings.Contains(m.View(), "Family") {

@@ -139,16 +139,21 @@ func (m *model) avatarArrived() {
 // drawTabs is the segmented control over the list: Favourites, People,
 // Groups, Channels, with a dot where something is unread.
 func (m *model) drawTabs(cv *ui.Canvas, x, y, w int) {
-	labels := []string{"★ Favourites", "People", "Groups", "Channels"}
+	labels := []string{"Favourites", "People", "Groups", "Channels"}
+	for i := range labels {
+		if ic := tabIcon(i); ic != "" {
+			labels[i] = ic + " " + labels[i]
+		}
+	}
 	if m.tab >= 4 {
-		labels = []string{"‹ back", tabNames[m.tab]}
+		labels = []string{"‹ back", strings.TrimSpace(tabIcon(m.tab) + " " + tabNames[m.tab])}
 	}
 	need := 0
 	for _, l := range labels {
 		need += runewidth.StringWidth(l) + 2
 	}
 	if need > w-2 && m.tab < 4 {
-		labels = []string{"★ Favs", "People", "Groups", "Channels"}
+		labels = []string{tabIcon(0) + " Favs", "People", "Groups", "Channels"}
 		need = 0
 		for _, l := range labels {
 			need += runewidth.StringWidth(l) + 2
@@ -250,7 +255,7 @@ func (m *model) drawList(cv *ui.Canvas, x, y, w, h int) {
 		// the services, and the unread count as a badge
 		sx := tx
 		for _, s := range t.Services() {
-			n := cv.Text(sx, ly+2, "● ", ui.Style{FG: s.Color(), BG: st.BG}, 2)
+			n := cv.Text(sx, ly+2, serviceIcon(s)+" ", ui.Style{FG: m.theme.mine(s), BG: st.BG}, 2)
 			n += cv.Text(sx+n, ly+2, s.Name(), faint, 12)
 			sx += n + 2
 			if sx > x+w-12 {
@@ -295,6 +300,8 @@ type convLine struct {
 	service core.Service
 	first   bool // the bubble's first line
 	last    bool // the bubble's last line
+
+	imgRows, imgCols int // a photo's size, on its "img" line
 }
 
 func (m *model) bubbleW(w int) int { return max(20, min(60, w*3/5)) }
@@ -319,8 +326,8 @@ func (m *model) layout(t people.Thread, w int) []convLine {
 		// the time, centred, after a gap (as iMessage)
 		if prev == nil || x.Time.Sub(prev.Time) > 15*time.Minute || dayLabel(x.Time, m.now()) != dayLabel(prev.Time, m.now()) {
 			out = append(out, convLine{msg: -1}, convLine{text: timeLabel(x.Time, m.now()), msg: -1, style: "time"}, convLine{msg: -1})
-		} else {
-			out = append(out, convLine{msg: -1}) // a little room between bubbles, as iMessage
+		} else if prev.FromMe != x.FromMe || prev.From.ID != x.From.ID {
+			out = append(out, convLine{msg: -1}) // room when another person writes
 		}
 		run := prev != nil && prev.FromMe == x.FromMe && prev.From.ID == x.From.ID && x.Time.Sub(prev.Time) <= 15*time.Minute
 		if t.Group() && !x.FromMe && !run {
@@ -378,10 +385,30 @@ func (m *model) layout(t people.Thread, w int) []convLine {
 		if x.FromMe {
 			xpos = w - bwide - 2
 		}
+		// a photo the terminal can show sits in the bubble, under its label
+		img, imgRows, imgCols := m.previewOf(x, bw)
+		if img != "" {
+			bwide = max(bwide, imgCols+4)
+			if x.FromMe {
+				xpos = w - bwide - 2
+			}
+		}
+		out = append(out, convLine{x: xpos, w: bwide, style: "captop", msg: i, mine: x.FromMe, service: x.Service})
 		for j, l := range body {
 			out = append(out, convLine{text: l, x: xpos, w: bwide, style: kinds[j], msg: i, mine: x.FromMe,
 				service: x.Service, first: j == 0, last: j == len(body)-1})
+			if kinds[j] == "media" && img != "" {
+				for r := 0; r < imgRows; r++ {
+					st := "imgrow"
+					if r == 0 {
+						st = "img"
+					}
+					out = append(out, convLine{text: img, x: xpos, w: bwide, style: st, msg: i, mine: x.FromMe,
+						service: x.Service, imgRows: imgRows, imgCols: imgCols})
+				}
+			}
 		}
+		out = append(out, convLine{x: xpos, w: bwide, style: "capbot", msg: i, mine: x.FromMe, service: x.Service})
 		if len(x.Reactions) > 0 {
 			rl := reactionLine(x.Reactions)
 			rx := xpos + 1
@@ -517,7 +544,13 @@ func (m *model) drawLine(cv *ui.Canvas, x, y, w int, l convLine) {
 	case "":
 		return
 	case "time":
-		cv.Text(x+(w-runewidth.StringWidth(l.text))/2, y, l.text, ui.Style{Faint: true}, w)
+		tw := runewidth.StringWidth(l.text) + 2
+		px := x + (w-tw)/2
+		pill := m.theme.Pop()
+		cv.Set(px-1, y, '▐', ui.Style{FG: pill})
+		cv.Fill(px, y, tw, 1, ui.Style{BG: pill})
+		cv.Text(px+1, y, l.text, ui.Style{BG: pill, Faint: true}, tw-1)
+		cv.Set(px+tw, y, '▌', ui.Style{FG: pill})
 		return
 	case "sender":
 		cv.Text(x+l.x+1, y, l.text, ui.Style{Faint: true}, w-l.x)
@@ -531,7 +564,7 @@ func (m *model) drawLine(cv *ui.Canvas, x, y, w int, l convLine) {
 	}
 	bg, fg := m.theirsColor(), ""
 	if l.mine {
-		bg, fg = mineColor(l.service), "#FFFFFF"
+		bg, fg = m.theme.mine(l.service), ui.ReadableOn(m.theme.mine(l.service))
 	}
 	selected := l.msg == m.msgSel && m.focus == paneConv
 	if selected {
@@ -539,6 +572,24 @@ func (m *model) drawLine(cv *ui.Canvas, x, y, w int, l convLine) {
 		if !m.theme.Dark && !l.mine {
 			bg = "#C7C7CC"
 		}
+	}
+	switch l.style {
+	case "captop":
+		cv.Set(x+l.x, y, '▗', ui.Style{FG: bg})
+		cv.Text(x+l.x+1, y, strings.Repeat("▄", l.w-2), ui.Style{FG: bg}, l.w-2)
+		cv.Set(x+l.x+l.w-1, y, '▖', ui.Style{FG: bg})
+		return
+	case "capbot":
+		cv.Set(x+l.x, y, '▝', ui.Style{FG: bg})
+		cv.Text(x+l.x+1, y, strings.Repeat("▀", l.w-2), ui.Style{FG: bg}, l.w-2)
+		cv.Set(x+l.x+l.w-1, y, '▘', ui.Style{FG: bg})
+		return
+	case "img", "imgrow":
+		cv.Fill(x+l.x, y, l.w, 1, ui.Style{BG: bg})
+		if l.style == "img" {
+			m.placed = append(m.placed, placed{x: x + l.x + 2, y: y, cols: l.imgCols, rows: l.imgRows, path: l.text, rect: true})
+		}
+		return
 	}
 	// rounded ends: half blocks in the bubble's colour
 	edge := ui.Style{FG: bg}
@@ -603,7 +654,7 @@ func (m *model) drawWriting(cv *ui.Canvas, x, y, w int, t people.Thread) {
 	cv.Text(x+1, y, "+", ui.Style{Faint: true, Bold: true}, 1)
 	edge := ui.Style{FG: field}
 	if m.writing {
-		edge.FG = ui.Mix(field, mineColor(via), 0.35)
+		edge.FG = ui.Mix(field, m.theme.mine(via), 0.35)
 	}
 	fx, fw := x+3, w-6
 	cv.Set(fx, y, '▐', edge)
@@ -632,7 +683,7 @@ func (m *model) drawWriting(cv *ui.Canvas, x, y, w int, t people.Thread) {
 	if pos < len(r) {
 		cur = r[pos]
 	}
-	cv.Set(ix+k, y, cur, ui.Style{BG: mineColor(via), FG: "#FFFFFF"})
+	cv.Set(ix+k, y, cur, ui.Style{BG: m.theme.mine(via), FG: ui.ReadableOn(m.theme.mine(via))})
 	if pos+1 < len(r) {
 		cv.Text(ix+k+1, y, string(r[pos+1:]), st, iw-k-1)
 	}
