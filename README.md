@@ -10,6 +10,13 @@ working like Apple's Messages, with vim's keys. WhatsApp, Telegram, Slack and Si
 - Send photos, videos and files (`:photo PATH`, with completion) and voice
   messages (`ctrl-r` records).
 - Replies, reactions, read ticks, edits and deleted messages.
+- Four tabs: Favourites, People, Groups, Channels (`1`-`4`, `f` marks a
+  favourite). `H` hides a conversation and `I` ignores it; `gh` and `gi`
+  show them. Hidden and ignored conversations are never told to an
+  assistant and never listed for one.
+- Rounded panels, each message in its own box, profile pictures where the
+  terminal draws them (foot, WezTerm, iTerm2), colours from the Omarchy
+  theme. Photo previews only with `pictures = on`.
 - `msgtui serve` stays connected in the background and can tell new
   messages to an assistant (`notify = susu`, or any command).
 
@@ -22,7 +29,9 @@ msgtui unread [--json]          conversations with unread messages, and those me
 msgtui chats [QUERY] [--json]   conversations, newest first
 msgtui read NAME [N] [--json]   the newest N messages (20) of a conversation
 msgtui send NAME TEXT [--via whatsapp] [--file PATH]
-msgtui config [KEY [VALUE]]     notify (off, susu, a command), country (31)
+msgtui login telegram|slack|signal   link another service (WhatsApp links in the window)
+msgtui config [KEY [VALUE]]     notify (off, susu, a command), country (31),
+                                avatars (on), pictures (off)
 ```
 
 In the window, `?` shows every key and `:` opens the command line.
@@ -36,7 +45,7 @@ CGO_ENABLED=0 go build -o msgtui .
 ```
 
 One static file; voice messages need ffmpeg (and pw-record on Linux),
-playing needs mpv or ffplay.
+playing needs mpv or ffplay, Signal needs signal-cli.
 
 ## License
 

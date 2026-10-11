@@ -29,11 +29,14 @@ handles, so writing to Sara offers every way to reach her.
   person, named as the service names it.
 - **store**: what has been seen, per service, in the data folder; media
   files only when downloaded.
-- **window**: Messages' layout: conversations on the left (a person's
-  conversations across services merged, with small service marks), the
-  conversation on the right as bubbles (theirs on the left, yours on the
-  right, the service's colour as a thin mark), a line to write at the
-  bottom. vim keys, `:` command line, `/` search, `?` help.
+- **window**: Messages' layout in amtui's rounded panels: conversations
+  on the left (tabs Favourites, People, Groups, Channels; a person's
+  conversations across services merged, with service icons), the
+  conversation on the right, each message a rounded box (theirs on the
+  left, yours on the right in the service's colour), a boxed field to
+  write at the bottom. Profile pictures are fetched (`avatars`, on);
+  photo previews only with `pictures = on`. vim keys, `:` command line,
+  `/` search, `?` help.
 - **media**: shown as a card in the bubble: photo, video, voice note or
   file, with size and length. Nothing downloads by itself: `d`
   downloads, `o` opens (image viewer, player), `p` plays a voice note.
