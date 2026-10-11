@@ -15,11 +15,12 @@ import (
 
 var version = "dev"
 
-const usage = `msgtui: Messages in the terminal, for WhatsApp, Telegram and iMessage (and soon Slack, Signal)
+const usage = `msgtui: Messages in the terminal, for WhatsApp, Telegram, iMessage and Slack (and soon Signal)
 
   msgtui                          the window (the first time: link WhatsApp with its code)
   msgtui login telegram           link Telegram (a code to scan with the phone)
   msgtui login imessage           link iMessage through the Mac's bridge
+  msgtui login slack              link a Slack workspace (again for more)
   msgtui imessage-bridge --install   on the Mac: serve Messages to msgtui (starts at login)
   msgtui serve                    stay connected in the background (the window takes over)
   msgtui unread [--json]          conversations with unread messages, and those messages

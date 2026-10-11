@@ -43,9 +43,11 @@ func loginCmd(args []string) error {
 	switch which {
 	case "imessage":
 		return loginIMessage()
+	case "slack":
+		return loginSlack()
 	case "telegram":
 	default:
-		return errors.New("msgtui login telegram|imessage (WhatsApp links in the window: open msgtui and scan its code)")
+		return errors.New("msgtui login telegram|imessage|slack (WhatsApp links in the window: open msgtui and scan its code)")
 	}
 	lock, err := sessionForWindow() // the background steps aside meanwhile
 	if err != nil {

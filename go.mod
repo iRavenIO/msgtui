@@ -10,6 +10,7 @@ require (
 	github.com/gotd/td v0.162.0
 	github.com/mattn/go-runewidth v0.0.31
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
+	github.com/slack-go/slack v0.30.1
 	github.com/zalando/go-keyring v0.2.8
 	gitlab.com/koushamad/tuikit v0.0.0-20261010234457-826e4ca12f9f
 	go.mau.fi/whatsmeow v0.0.0-20260730092514-662ad1dc6900
@@ -47,6 +48,7 @@ require (
 	github.com/go-faster/yaml v0.4.6 // indirect
 	github.com/godbus/dbus/v5 v5.2.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
+	github.com/gorilla/websocket v1.5.3 // indirect
 	github.com/gotd/ige v0.3.0 // indirect
 	github.com/gotd/log v0.1.0 // indirect
 	github.com/gotd/neo v0.1.5 // indirect
@@ -82,6 +84,7 @@ require (
 	golang.org/x/exp v0.0.0-20260709172345-9ea1abe57597 // indirect
 	golang.org/x/mod v0.41.0 // indirect
 	golang.org/x/net v0.59.0 // indirect
+	golang.org/x/oauth2 v0.37.0 // indirect
 	golang.org/x/sync v0.23.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.42.0 // indirect

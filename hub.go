@@ -35,6 +35,9 @@ func newHub(cfg Config) *Hub {
 	h := &Hub{cfg: cfg, events: make(chan core.Event, 256)}
 	h.conns = []core.Connector{whatsapp.New(dataDir()), telegram.New(dataDir(), telegramApp()),
 		imessage.New(dataDir(), cfg.IMessage, imessageToken(cfg.IMessage))}
+	for _, s := range slackConnectors() {
+		h.conns = append(h.conns, s)
+	}
 	h.book = people.Load(cfg.Country)
 	return h
 }
@@ -89,6 +92,25 @@ func (h *Hub) conn(s core.Service) core.Connector {
 	return nil
 }
 
+// connFor is the connector a chat belongs to (Slack has one per workspace).
+func (h *Hub) connFor(s core.Service, chatID string) core.Connector {
+	var first core.Connector
+	for _, c := range h.conns {
+		if c.Service() != s {
+			continue
+		}
+		if first == nil {
+			first = c
+		}
+		for _, ch := range c.Chats() {
+			if ch.ID == chatID {
+				return c
+			}
+		}
+	}
+	return first
+}
+
 // ReloadContacts reads the contacts again (contui may have changed them).
 func (h *Hub) ReloadContacts() {
 	b := people.Load(h.cfg.Country)
@@ -113,7 +135,7 @@ func (h *Hub) Threads() []people.Thread {
 func (h *Hub) Messages(t people.Thread) []core.Message {
 	var out []core.Message
 	for _, ch := range t.Chats {
-		if c := h.conn(ch.Service); c != nil {
+		if c := h.connFor(ch.Service, ch.ID); c != nil {
 			out = append(out, c.Messages(ch.ID)...)
 		}
 	}
@@ -122,7 +144,7 @@ func (h *Hub) Messages(t people.Thread) []core.Message {
 }
 
 func (h *Hub) Send(ctx context.Context, chat core.Chat, out core.Outgoing) (core.Message, error) {
-	c := h.conn(chat.Service)
+	c := h.connFor(chat.Service, chat.ID)
 	if c == nil {
 		return core.Message{}, fmt.Errorf("%s is not set up", chat.Service.Name())
 	}
@@ -130,7 +152,7 @@ func (h *Hub) Send(ctx context.Context, chat core.Chat, out core.Outgoing) (core
 }
 
 func (h *Hub) Download(ctx context.Context, m core.Message) (string, error) {
-	c := h.conn(m.Service)
+	c := h.connFor(m.Service, m.ChatID)
 	if c == nil {
 		return "", errors.New("the service of this message is not set up")
 	}
@@ -142,7 +164,7 @@ func (h *Hub) MarkRead(ctx context.Context, t people.Thread) {
 		if ch.Unread == 0 {
 			continue
 		}
-		if c := h.conn(ch.Service); c != nil {
+		if c := h.connFor(ch.Service, ch.ID); c != nil {
 			_ = c.MarkRead(ctx, ch.ID)
 		}
 	}
@@ -151,7 +173,7 @@ func (h *Hub) MarkRead(ctx context.Context, t people.Thread) {
 func (h *Hub) Older(ctx context.Context, t people.Thread) error {
 	var last error
 	for _, ch := range t.Chats {
-		if c := h.conn(ch.Service); c != nil {
+		if c := h.connFor(ch.Service, ch.ID); c != nil {
 			if err := c.Older(ctx, ch.ID); err != nil {
 				last = err
 			}
@@ -161,7 +183,7 @@ func (h *Hub) Older(ctx context.Context, t people.Thread) error {
 }
 
 func (h *Hub) React(ctx context.Context, m core.Message, emoji string) error {
-	c := h.conn(m.Service)
+	c := h.connFor(m.Service, m.ChatID)
 	r, ok := c.(interface {
 		React(ctx context.Context, chatID, msgID, emoji string) error
 	})
