@@ -1097,7 +1097,8 @@ func (c *Connector) Avatar(ctx context.Context, chatID, dir string) (string, err
 	}
 	loc := &tg.InputPeerPhotoFileLocation{Peer: p.input(), PhotoID: p.Photo}
 	if _, err := downloader.NewDownloader().Download(api, loc).ToPath(ctx, path); err != nil {
-		return "", nil
+		os.Remove(path)
+		return "", err // asked again later
 	}
 	return path, nil
 }

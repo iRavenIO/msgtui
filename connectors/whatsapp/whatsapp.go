@@ -1124,8 +1124,13 @@ func (c *Connector) Avatar(ctx context.Context, chatID, dir string) (string, err
 		return "", err
 	}
 	info, err := cl.GetProfilePictureInfo(ctx, jid, &whatsmeow.GetProfilePictureParams{Preview: true})
-	if err != nil || info == nil || info.URL == "" {
+	switch {
+	case errors.Is(err, whatsmeow.ErrProfilePictureNotSet), errors.Is(err, whatsmeow.ErrProfilePictureUnauthorized):
 		return "", nil // none, or not shown to us
+	case err != nil:
+		return "", err // asked again later
+	case info == nil || info.URL == "":
+		return "", nil
 	}
 	return core.FetchAvatar(ctx, info.URL, core.AvatarPath(dir, core.WhatsApp, chatID))
 }
