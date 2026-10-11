@@ -40,8 +40,12 @@ func loginCmd(args []string) error {
 	if len(args) > 0 {
 		which = strings.ToLower(args[0])
 	}
-	if which != "telegram" {
-		return errors.New("msgtui login telegram (WhatsApp links in the window: open msgtui and scan its code)")
+	switch which {
+	case "imessage":
+		return loginIMessage()
+	case "telegram":
+	default:
+		return errors.New("msgtui login telegram|imessage (WhatsApp links in the window: open msgtui and scan its code)")
 	}
 	lock, err := sessionForWindow() // the background steps aside meanwhile
 	if err != nil {
@@ -68,6 +72,10 @@ func loginCmd(args []string) error {
 	}
 	fmt.Printf("\nLinked Telegram%s. msgtui shows its chats now.\n", strings.TrimRight(" ("+strings.TrimSpace(name)+")", " ()"))
 	return nil
+}
+
+func readLine() (string, error) {
+	return bufio.NewReader(os.Stdin).ReadString('\n')
 }
 
 func readSecret() (string, error) {

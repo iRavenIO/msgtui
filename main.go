@@ -15,10 +15,12 @@ import (
 
 var version = "dev"
 
-const usage = `msgtui: Messages in the terminal, for WhatsApp and Telegram (and soon iMessage, Slack, Signal)
+const usage = `msgtui: Messages in the terminal, for WhatsApp, Telegram and iMessage (and soon Slack, Signal)
 
   msgtui                          the window (the first time: link WhatsApp with its code)
   msgtui login telegram           link Telegram (a code to scan with the phone)
+  msgtui login imessage           link iMessage through the Mac's bridge
+  msgtui imessage-bridge --install   on the Mac: serve Messages to msgtui (starts at login)
   msgtui serve                    stay connected in the background (the window takes over)
   msgtui unread [--json]          conversations with unread messages, and those messages
   msgtui chats [QUERY] [--json]   conversations, newest first
@@ -55,6 +57,8 @@ func dispatch(cmd string, args []string, out io.Writer) error {
 		return serve()
 	case "login":
 		return loginCmd(args)
+	case "imessage-bridge":
+		return bridgeCmd(args)
 	case "config":
 		return configCmd(out, args)
 	case "unread", "chats", "read", "send":
