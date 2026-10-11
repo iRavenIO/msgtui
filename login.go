@@ -76,8 +76,12 @@ func loginCmd(args []string) error {
 	return nil
 }
 
+// stdin is read through one reader, so answers piped in together are not
+// lost between questions.
+var stdin = bufio.NewReader(os.Stdin)
+
 func readLine() (string, error) {
-	return bufio.NewReader(os.Stdin).ReadString('\n')
+	return stdin.ReadString('\n')
 }
 
 func readSecret() (string, error) {
@@ -85,7 +89,7 @@ func readSecret() (string, error) {
 		b, err := term.ReadPassword(int(os.Stdin.Fd()))
 		return strings.TrimSpace(string(b)), err
 	}
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	line, err := stdin.ReadString('\n')
 	return strings.TrimSpace(line), err
 }
 
