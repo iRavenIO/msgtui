@@ -252,7 +252,9 @@ func (c *Connector) Chats() []core.Chat {
 	defer c.mu.Unlock()
 	out := make([]core.Chat, 0, len(c.chats))
 	for _, ch := range c.chats {
-		out = append(out, *ch)
+		x := *ch
+		x.Channel = strings.HasSuffix(x.ID, "@"+types.NewsletterServer)
+		out = append(out, x)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Last.After(out[j].Last) })
 	return out
@@ -408,6 +410,7 @@ func (c *Connector) chat(id string) *core.Chat {
 		ch = &core.Chat{Service: core.WhatsApp, ID: id}
 		if j, err := types.ParseJID(id); err == nil {
 			ch.Group = j.Server == types.GroupServer
+			ch.Channel = j.Server == types.NewsletterServer
 			if !ch.Group {
 				ch.With = core.Handle{Service: core.WhatsApp, ID: id}
 				if j.Server == types.DefaultUserServer {
@@ -1108,4 +1111,21 @@ func (c *Connector) React(ctx context.Context, chatID, msgID, emoji string) erro
 
 func sortStored(list []stored) {
 	sort.SliceStable(list, func(i, j int) bool { return list[i].Time.Before(list[j].Time) })
+}
+
+// Avatar is a chat's profile picture (a person's, a group's), small.
+func (c *Connector) Avatar(ctx context.Context, chatID, dir string) (string, error) {
+	cl, err := c.connected()
+	if err != nil {
+		return "", err
+	}
+	jid, err := types.ParseJID(chatID)
+	if err != nil {
+		return "", err
+	}
+	info, err := cl.GetProfilePictureInfo(ctx, jid, &whatsmeow.GetProfilePictureParams{Preview: true})
+	if err != nil || info == nil || info.URL == "" {
+		return "", nil // none, or not shown to us
+	}
+	return core.FetchAvatar(ctx, info.URL, core.AvatarPath(dir, core.WhatsApp, chatID))
 }

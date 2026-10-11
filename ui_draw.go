@@ -23,6 +23,7 @@ type hitKind int
 
 const (
 	hitThread hitKind = iota
+	hitTab
 	hitMessage
 	hitPopup
 )
@@ -41,13 +42,14 @@ func (m *model) listW() int {
 	if m.narrow() {
 		return m.w
 	}
-	return min(40, max(30, m.w/3))
+	return min(46, max(36, m.w/3))
 }
 
 func (m *model) listRows() int { return max(1, m.h-3) }
 
 func (m *model) View() string {
 	*m.hits = (*m.hits)[:0]
+	m.placed = m.placed[:0]
 	if m.w == 0 || m.h == 0 {
 		return ""
 	}
@@ -82,7 +84,11 @@ func (m *model) View() string {
 	case popCmdline:
 		m.cmd.Draw(cv, m.theme.Pop(), m.theme.Sel())
 	}
-	return cv.Render(m.mode)
+	out := cv.Render(m.mode)
+	if m.popup == popNone {
+		out = m.pics.overlay(out, m.placed)
+	}
+	return out
 }
 
 func (m *model) drawToolbar(cv *ui.Canvas) {
@@ -508,6 +514,9 @@ func (m *model) mouse(msg tea.MouseMsg) tea.Cmd {
 	case hitThread:
 		m.sel = h.index
 		return m.openThread()
+	case hitTab:
+		m.setTab(h.index)
+		m.focus = paneList
 	case hitMessage:
 		m.focus = paneConv
 		m.msgSel = h.index

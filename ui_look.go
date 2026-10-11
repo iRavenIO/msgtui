@@ -70,29 +70,133 @@ func initials(name string) string {
 	return string(out)
 }
 
-// monogram draws a round grey avatar with initials, 4 cells wide.
-func (m *model) monogram(cv *ui.Canvas, x, y int, t people.Thread, bg string) {
-	c := m.monogramColor()
+// avatarColor gives each name its own soft colour, as Contacts' monograms.
+func avatarColor(name string) string {
+	colors := []string{"#FF9F0A", "#30D158", "#BF5AF2", "#64D2FF", "#FF375F", "#5E5CE6", "#66D4CF", "#FFD60A", "#AC8E68", "#0A84FF"}
+	var h uint32
+	for _, r := range name {
+		h = h*31 + uint32(r)
+	}
+	return colors[int(h%uint32(len(colors)))]
+}
+
+// avatar draws a conversation's picture in cols x rows cells: the real
+// picture where the terminal can (it is placed over the cells after the
+// frame is drawn), else a round monogram.
+func (m *model) avatar(cv *ui.Canvas, x, y, cols, rows int, t people.Thread, bg string) {
+	if m.pics.ok {
+		if path := m.hub.Avatar(t, m.avatarArrived); path != "" {
+			m.placed = append(m.placed, placed{x: x, y: y, cols: cols, rows: rows, path: path})
+			return
+		}
+	} else {
+		m.hub.Avatar(t, nil) // fetched all the same, for a terminal that draws them
+	}
+	c := avatarColor(t.Title)
+	if t.Channel {
+		c = "#8E8E93"
+	}
 	edge := ui.Style{FG: c, BG: bg}
-	inner := ui.Style{BG: c, FG: "#FFFFFF", Bold: true}
-	cv.Set(x, y, '▐', edge)
-	cv.Fill(x+1, y, 2, 1, inner)
-	cv.Set(x+3, y, '▌', edge)
+	fill := ui.Style{BG: c, FG: "#FFFFFF", Bold: true}
+	if rows == 1 {
+		cv.Set(x, y, '▐', edge)
+		cv.Fill(x+1, y, cols-2, 1, fill)
+		cv.Set(x+cols-1, y, '▌', edge)
+	} else {
+		// a round shape from half blocks: the top and bottom rows rounded
+		cv.Set(x, y, '▗', edge)
+		cv.Text(x+1, y, strings.Repeat("▄", cols-2), edge, cols-2)
+		cv.Set(x+cols-1, y, '▖', edge)
+		for r := 1; r < rows-1; r++ {
+			cv.Fill(x, y+r, cols, 1, fill)
+		}
+		cv.Set(x, y+rows-1, '▝', edge)
+		cv.Text(x+1, y+rows-1, strings.Repeat("▀", cols-2), edge, cols-2)
+		cv.Set(x+cols-1, y+rows-1, '▘', edge)
+	}
 	label := initials(t.Title)
-	if t.Group() {
+	switch {
+	case t.Channel:
+		label = "📣"
+	case t.Group():
 		label = "👥"
 	}
-	if runewidth.StringWidth(label) == 1 {
-		cv.Text(x+1, y, " "+label, inner, 2)
-	} else {
-		cv.Text(x+1, y, label, inner, 2)
+	ly := y + (rows-1)/2
+	if rows == 1 {
+		ly = y
+	}
+	lw := runewidth.StringWidth(label)
+	cv.Text(x+(cols-lw)/2, ly, label, fill, lw)
+}
+
+// avatarArrived redraws when a picture has come.
+func (m *model) avatarArrived() {
+	if m.hub.OnEvent != nil {
+		m.hub.OnEvent(core.Event{Type: core.EvChats})
 	}
 }
 
-// Each conversation: avatar, name and time, then the last message.
-const rowH = 2
+// drawTabs is the segmented control over the list: Favourites, People,
+// Groups, Channels, with a dot where something is unread.
+func (m *model) drawTabs(cv *ui.Canvas, x, y, w int) {
+	labels := []string{"★ Favourites", "People", "Groups", "Channels"}
+	need := 0
+	for _, l := range labels {
+		need += runewidth.StringWidth(l) + 2
+	}
+	if need > w-2 {
+		labels = []string{"★ Favs", "People", "Groups", "Channels"}
+		need = 0
+		for _, l := range labels {
+			need += runewidth.StringWidth(l) + 2
+		}
+	}
+	unread := make([]bool, len(labels))
+	for _, t := range m.threads {
+		if t.Unread == 0 || t.Muted {
+			continue
+		}
+		for i := range labels {
+			if m.inTab(t, i) {
+				unread[i] = true
+			}
+		}
+	}
+	track := m.theme.Pop()
+	cv.Fill(x+1, y, w-2, 1, ui.Style{BG: track})
+	cv.Set(x, y, '▐', ui.Style{FG: track})
+	cv.Set(x+w-1, y, '▌', ui.Style{FG: track})
+	// each segment as wide as its label, the room left shared out
+	extra := max(0, (w-2-need)/len(labels))
+	sx := x + 1
+	for i, l := range labels {
+		lw := runewidth.StringWidth(l)
+		seg := lw + 2 + extra
+		if i == len(labels)-1 {
+			seg = x + w - 1 - sx
+		}
+		st := ui.Style{BG: track, Faint: true}
+		if i == m.tab {
+			st = ui.Style{BG: m.theme.Accent(), FG: "#FFFFFF", Bold: true}
+			cv.Fill(sx, y, seg, 1, st)
+		}
+		cv.Text(sx+(seg-lw)/2, y, l, st, seg)
+		if unread[i] && i != m.tab {
+			cv.Set(sx+(seg-lw)/2+lw, y, '•', ui.Style{BG: track, FG: m.theme.Accent(), Bold: true})
+		}
+		m.addHit(hit{x: sx, y: y, w: seg, h: 1, kind: hitTab, index: i})
+		sx += seg
+	}
+}
+
+// Each conversation: the picture, the name and time, the last message,
+// and its services.
+const rowH = 3
 
 func (m *model) drawList(cv *ui.Canvas, x, y, w, h int) {
+	m.drawTabs(cv, x+1, y, w-2)
+	y += 2
+	h -= 2
 	per := max(1, h/rowH)
 	if m.sel < m.top {
 		m.top = m.sel
@@ -108,40 +212,63 @@ func (m *model) drawList(cv *ui.Canvas, x, y, w, h int) {
 		st := ui.Style{}
 		faint := ui.Style{Faint: true}
 		if idx == m.sel {
-			st.BG = m.theme.Sel()
+			bg := m.theme.Sel()
 			if m.focus == paneList {
-				st = ui.Style{BG: m.theme.Accent(), FG: "#FFFFFF"}
+				bg = m.theme.Accent()
+				st.FG = "#FFFFFF"
 			}
-			faint = ui.Style{BG: st.BG, FG: st.FG, Faint: st.FG == ""}
-			cv.Fill(x, ly, w, rowH, st)
+			st.BG = bg
+			faint = ui.Style{BG: bg, FG: st.FG, Faint: st.FG == ""}
+			cv.Set(x, ly, '▐', ui.Style{FG: bg})
+			cv.Set(x, ly+1, '▐', ui.Style{FG: bg})
+			cv.Set(x, ly+2, '▐', ui.Style{FG: bg})
+			cv.Fill(x+1, ly, w-2, rowH, st)
+			cv.Set(x+w-1, ly, '▌', ui.Style{FG: bg})
+			cv.Set(x+w-1, ly+1, '▌', ui.Style{FG: bg})
+			cv.Set(x+w-1, ly+2, '▌', ui.Style{FG: bg})
 		}
-		if t.Unread > 0 {
-			dot := st
-			if st.FG == "" {
-				dot.FG = m.theme.Accent()
-			}
-			cv.Set(x, ly, '●', dot)
-		}
-		m.monogram(cv, x+1, ly, t, st.BG)
-		when := whenLabel(t.Last, m.now()) + " ›"
+		m.avatar(cv, x+2, ly, 6, 3, t, st.BG)
+		tx := x + 9
+		when := whenLabel(t.Last, m.now())
 		ww := runewidth.StringWidth(when)
 		bold := st
 		bold.Bold = true
-		n := cv.Text(x+6, ly, t.Title, bold, w-ww-9)
-		sx := x + 6 + n + 1
+		title := t.Title
+		if m.favs[t.Key] && m.tab != 0 {
+			title = "★ " + title
+		}
+		cv.Text(tx, ly, title, bold, x+w-tx-ww-3)
+		cv.TextRight(x, ly, w-2, when, faint)
+		cv.Text(tx, ly+1, m.lastLine(t), faint, x+w-tx-2)
+		// the services, and the unread count as a badge
+		sx := tx
 		for _, s := range t.Services() {
-			if sx >= x+w-ww-2 {
+			n := cv.Text(sx, ly+2, "● ", ui.Style{FG: s.Color(), BG: st.BG}, 2)
+			n += cv.Text(sx+n, ly+2, s.Name(), faint, 12)
+			sx += n + 2
+			if sx > x+w-12 {
 				break
 			}
-			cv.Set(sx, ly, '•', ui.Style{FG: s.Color(), BG: st.BG})
-			sx++
 		}
-		cv.TextRight(x, ly, w-1, when, faint)
-		cv.Text(x+6, ly+1, m.lastLine(t), faint, w-7)
+		if t.Unread > 0 {
+			badge := fmt.Sprintf(" %d ", t.Unread)
+			bw := runewidth.StringWidth(badge)
+			bs := ui.Style{BG: m.theme.Accent(), FG: "#FFFFFF", Bold: true}
+			if t.Muted {
+				bs.BG = "#8E8E93"
+			}
+			if idx == m.sel && m.focus == paneList {
+				bs = ui.Style{BG: "#FFFFFF", FG: m.theme.Accent(), Bold: true}
+			}
+			bx := x + w - 2 - bw - 1
+			cv.Set(bx-1, ly+2, '▐', ui.Style{FG: bs.BG, BG: st.BG})
+			cv.Text(bx, ly+2, badge, bs, bw)
+			cv.Set(bx+bw, ly+2, '▌', ui.Style{FG: bs.BG, BG: st.BG})
+		}
 		m.addHit(hit{x: x, y: ly, w: w, h: rowH, kind: hitThread, index: idx})
 	}
 	if len(m.shown) == 0 {
-		msg := "No conversations yet"
+		msg := map[int]string{0: "No favourites yet: f on a conversation", 1: "No people here", 2: "No groups", 3: "No channels"}[m.tab]
 		if m.filter != "" {
 			msg = "Nobody called " + m.filter
 		}
@@ -322,9 +449,13 @@ func (m *model) drawConversation(cv *ui.Canvas, x, y, w, h int) {
 		cv.Text(x+(w-runewidth.StringWidth(msg))/2, y+h/2, msg, ui.Style{Faint: true}, w)
 		return
 	}
-	// the header, centred as iMessage's: the avatar, the name, the services
-	m.monogram(cv, x+(w-4)/2, y, t, "")
+	// the header, centred as Messages': the picture, the name, the services
+	m.avatar(cv, x+(w-8)/2, y, 8, 4, t, "")
+	y += 3
 	name := t.Title
+	if m.favs[t.Key] {
+		name = "★ " + name
+	}
 	cv.Text(x+(w-runewidth.StringWidth(name))/2, y+1, name, ui.Style{Bold: true}, w)
 	var ways []string
 	for i, c := range t.Chats {
@@ -340,7 +471,7 @@ func (m *model) drawConversation(cv *ui.Canvas, x, y, w, h int) {
 		cv.Set(cx, y+3, '─', ui.Style{FG: m.theme.Line()})
 	}
 	top := y + 4
-	bottom := y + h - 1 // the writing line
+	bottom := y - 3 + h - 1 // the writing line
 	area := bottom - top - 1
 	lines := m.layout(t, w)
 	end := len(lines)

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	signalc "gitlab.com/koushamad/msgtui/connectors/signal"
@@ -135,8 +136,14 @@ func loginSignal() error {
 		return err
 	}
 	defer lock.Close()
-	cmd := exec.Command(bin, "link", "-n", "msgtui")
-	out, err := cmd.StdoutPipe()
+	// signal-cli's JSON-RPC on stdin and stdout: startLink gives the code,
+	// finishLink waits until the phone has scanned it
+	cmd := exec.Command(bin, "jsonRpc")
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	outPipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
 	}
@@ -144,35 +151,50 @@ func loginSignal() error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	defer cmd.Process.Kill()
+	answers := bufio.NewScanner(outPipe)
+	answers.Buffer(make([]byte, 64<<10), 4<<20)
+	call := func(id int, method string, params map[string]any) (map[string]any, error) {
+		req, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+		if _, err := in.Write(append(req, '\n')); err != nil {
+			return nil, err
+		}
+		for answers.Scan() {
+			var r struct {
+				ID     int            `json:"id"`
+				Result map[string]any `json:"result"`
+				Error  *struct {
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if json.Unmarshal(answers.Bytes(), &r) != nil || r.ID != id {
+				continue
+			}
+			if r.Error != nil {
+				return nil, errors.New(r.Error.Message)
+			}
+			return r.Result, nil
+		}
+		return nil, errors.New("signal-cli stopped")
+	}
 	fmt.Println("Link Signal")
 	fmt.Println()
-	fmt.Println("On the phone: Signal > Settings > Linked devices > Link new device, and scan:")
-	var all strings.Builder
-	shown := false
-	buf := make([]byte, 4096)
-	for {
-		n, rerr := out.Read(buf)
-		all.Write(buf[:n])
-		if text := all.String(); !shown && strings.Contains(text, "sgnl://") {
-			line := text[strings.Index(text, "sgnl://"):]
-			if i := strings.IndexAny(line, "\r\n"); i > 0 {
-				fmt.Print(qrText(line[:i]))
-				shown = true
-			}
-		}
-		if rerr != nil {
-			break
-		}
+	start, err := call(1, "startLink", map[string]any{})
+	if err != nil {
+		return fmt.Errorf("Signal: %v", err)
 	}
-	if err := cmd.Wait(); err != nil {
+	uri, _ := start["deviceLinkUri"].(string)
+	if uri == "" {
+		return errors.New("signal-cli gave no code to scan")
+	}
+	fmt.Println("On the phone: Signal > Settings > Linked devices > Link new device, and scan:")
+	fmt.Print(qrText(uri))
+	fmt.Println("(waiting for the phone; ctrl-c gives up)")
+	done, err := call(2, "finishLink", map[string]any{"deviceLinkUri": uri, "deviceName": "msgtui"})
+	if err != nil {
 		return fmt.Errorf("Signal was not linked: %v", err)
 	}
-	account := ""
-	if i := strings.Index(all.String(), "Associated with: "); i >= 0 {
-		if f := strings.Fields(all.String()[i+len("Associated with: "):]); len(f) > 0 {
-			account = f[0]
-		}
-	}
+	account, _ := done["number"].(string)
 	if account == "" {
 		fmt.Print("Your Signal phone number (+31...): ")
 		l, _ := readLine()

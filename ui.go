@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -54,7 +56,9 @@ func runWindow() error {
 		return err
 	}
 	hub.Load()
+	pics := newPictures() // before the window owns the terminal
 	m := newModel(cfg, hub, time.Now, mode, lipgloss.HasDarkBackground())
+	m.pics = pics
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	hub.OnEvent = func(e core.Event) { p.Send(hubMsg(e)) }
 	hub.Incoming = func(msg core.Message) { tellIncoming(hub, msg) }
@@ -124,6 +128,101 @@ type model struct {
 
 	pendingG bool
 	hits     *[]hit
+
+	tab    int             // 0 Favourites, 1 People, 2 Groups, 3 Channels
+	favs   map[string]bool // favourite conversations, by key
+	pics   *pictures       // profile pictures, where the terminal draws them
+	placed []placed        // the pictures of the frame being drawn
+}
+
+var tabNames = []string{"Favourites", "People", "Groups", "Channels"}
+
+func favsPath() string { return filepath.Join(dataDir(), "favourites.json") }
+
+func loadFavs() map[string]bool {
+	out := map[string]bool{}
+	var keys []string
+	if b, err := os.ReadFile(favsPath()); err == nil && json.Unmarshal(b, &keys) == nil {
+		for _, k := range keys {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+func (m *model) saveFavs() {
+	var keys []string
+	for k := range m.favs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	b, _ := json.Marshal(keys)
+	_ = os.MkdirAll(dataDir(), 0o700)
+	_ = os.WriteFile(favsPath(), b, 0o600)
+}
+
+// inTab says whether a conversation belongs to a tab.
+func (m *model) inTab(t people.Thread, tab int) bool {
+	switch tab {
+	case 0:
+		return m.favs[t.Key]
+	case 1:
+		return !t.Group()
+	case 2:
+		return t.Group() && !t.Channel
+	}
+	return t.Channel
+}
+
+// toggleFav makes the selected (or open) conversation a favourite, or not.
+func (m *model) toggleFav() {
+	t, ok := m.selected()
+	if m.focus == paneConv {
+		t, ok = m.current()
+	}
+	if !ok {
+		return
+	}
+	if m.favs[t.Key] {
+		delete(m.favs, t.Key)
+		m.setStatus("Removed "+t.Title+" from Favourites", false)
+	} else {
+		m.favs[t.Key] = true
+		m.setStatus("★ "+t.Title+" is a favourite", false)
+	}
+	m.saveFavs()
+	m.applyFilter(m.keepKey())
+}
+
+// openKey opens a conversation by key, going to the tab it is in.
+func (m *model) openKey(key string) tea.Cmd {
+	m.filter = ""
+	for _, t := range m.threads {
+		if t.Key != key {
+			continue
+		}
+		if !m.inTab(t, m.tab) {
+			for tab := 1; tab < len(tabNames); tab++ {
+				if m.inTab(t, tab) {
+					m.tab = tab
+				}
+			}
+		}
+	}
+	m.applyFilter(key)
+	for i, t := range m.shown {
+		if t.Key == key {
+			m.sel = i
+			return m.openThread()
+		}
+	}
+	return nil
+}
+
+func (m *model) setTab(i int) {
+	m.tab = (i + len(tabNames)) % len(tabNames)
+	m.sel, m.top = 0, 0
+	m.applyFilter("")
 }
 
 type hubMsg core.Event
@@ -143,7 +242,10 @@ func newModel(cfg Config, hub *Hub, now func() time.Time, mode ui.ColorMode, dar
 	in.Placeholder = "Message"
 	in.CharLimit = 8000
 	m := &model{cfg: cfg, hub: hub, now: now, mode: mode, theme: ui.Theme{Dark: dark}, input: in,
-		msgSel: -1, hits: &[]hit{}, states: map[core.Service]core.State{}}
+		msgSel: -1, hits: &[]hit{}, states: map[core.Service]core.State{}, favs: loadFavs(), pics: &pictures{}, tab: 1}
+	if len(m.favs) > 0 {
+		m.tab = 0
+	}
 	m.refresh()
 	return m
 }
@@ -167,9 +269,11 @@ func (m *model) applyFilter(keep string) {
 	q := strings.ToLower(strings.TrimSpace(m.filter))
 	m.shown = m.shown[:0]
 	for _, t := range m.threads {
-		if q == "" || strings.Contains(strings.ToLower(t.Title), q) {
-			m.shown = append(m.shown, t)
+		// a search looks in every tab
+		if q == "" && !m.inTab(t, m.tab) || q != "" && !strings.Contains(strings.ToLower(t.Title), q) {
+			continue
 		}
+		m.shown = append(m.shown, t)
 	}
 	m.sel = min(m.sel, max(0, len(m.shown)-1))
 	for i, t := range m.shown {
@@ -248,6 +352,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
+		m.pics.resize()
 	case tickMsg:
 		m.hub.ReloadContacts()
 		m.refresh()
@@ -350,6 +455,14 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 	}
 	if m.pendingG {
 		m.pendingG = false
+		switch s {
+		case "t": // vim's next tab
+			m.setTab(m.tab + 1)
+			return nil
+		case "T":
+			m.setTab(m.tab - 1)
+			return nil
+		}
 		if s == "g" {
 			if m.focus == paneConv {
 				m.selectMsg(0)
@@ -373,6 +486,13 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		return nil
 	case "g":
 		m.pendingG = true
+		return nil
+	case "1", "2", "3", "4":
+		m.setTab(int(s[0] - '1'))
+		m.focus = paneList
+		return nil
+	case "f":
+		m.toggleFav()
 		return nil
 	case "tab":
 		if m.focus == paneList {

@@ -59,9 +59,10 @@ type Connector struct {
 }
 
 type peerRef struct {
-	Kind string `json:"k"` // user, chat, channel
-	ID   int64  `json:"id"`
-	Hash int64  `json:"h,omitempty"`
+	Kind  string `json:"k"` // user, chat, channel
+	ID    int64  `json:"id"`
+	Hash  int64  `json:"h,omitempty"`
+	Photo int64  `json:"p,omitempty"` // the profile picture
 }
 
 func (p peerRef) key() string {
@@ -414,6 +415,9 @@ func (c *Connector) learn(users []tg.UserClass, chats []tg.ChatClass) {
 		}
 		c.users[u.ID] = p
 		ref := peerRef{Kind: "user", ID: u.ID, Hash: u.AccessHash}
+		if ph, ok := u.Photo.(*tg.UserProfilePhoto); ok {
+			ref.Photo = ph.PhotoID
+		}
 		if old, ok := c.peers[ref.key()]; !ok || u.AccessHash != 0 || old.Hash == 0 {
 			c.peers[ref.key()] = ref
 		}
@@ -425,14 +429,21 @@ func (c *Connector) learn(users []tg.UserClass, chats []tg.ChatClass) {
 		switch x := cc.(type) {
 		case *tg.Chat:
 			ref := peerRef{Kind: "chat", ID: x.ID}
+			if ph, ok := x.Photo.(*tg.ChatPhoto); ok {
+				ref.Photo = ph.PhotoID
+			}
 			c.peers[ref.key()] = ref
 			c.chat(ref.key()).Name = x.Title
 		case *tg.Channel:
 			ref := peerRef{Kind: "channel", ID: x.ID, Hash: x.AccessHash}
+			if ph, ok := x.Photo.(*tg.ChatPhoto); ok {
+				ref.Photo = ph.PhotoID
+			}
 			if old, ok := c.peers[ref.key()]; !ok || x.AccessHash != 0 || old.Hash == 0 {
 				c.peers[ref.key()] = ref
 			}
-			c.chat(ref.key()).Name = x.Title
+			ch := c.chat(ref.key())
+			ch.Name, ch.Channel = x.Title, x.Broadcast
 		}
 	}
 	c.dirty = true
@@ -1066,4 +1077,27 @@ func (c *Connector) React(ctx context.Context, chatID, id, emoji string) error {
 	}
 	_, err = api.MessagesSendReaction(ctx, req)
 	return err
+}
+
+// Avatar is a chat's profile picture, small.
+func (c *Connector) Avatar(ctx context.Context, chatID, dir string) (string, error) {
+	api, err := c.connected()
+	if err != nil {
+		return "", err
+	}
+	c.mu.Lock()
+	p, ok := c.peers[chatID]
+	c.mu.Unlock()
+	if !ok || p.Photo == 0 {
+		return "", nil
+	}
+	path := core.AvatarPath(dir, core.Telegram, chatID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	loc := &tg.InputPeerPhotoFileLocation{Peer: p.input(), PhotoID: p.Photo}
+	if _, err := downloader.NewDownloader().Download(api, loc).ToPath(ctx, path); err != nil {
+		return "", nil
+	}
+	return path, nil
 }

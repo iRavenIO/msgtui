@@ -46,6 +46,7 @@ type Connector struct {
 }
 
 type person struct {
+	Image string `json:"image,omitempty"`
 	Name  string `json:"name"`
 	Email string `json:"email,omitempty"`
 	Phone string `json:"phone,omitempty"`
@@ -277,7 +278,7 @@ func (c *Connector) loadAll(ctx context.Context) {
 			if u.Profile.RealName != "" {
 				name = u.Profile.RealName
 			}
-			c.users[u.ID] = person{Name: name, Email: strings.ToLower(u.Profile.Email), Phone: u.Profile.Phone}
+			c.users[u.ID] = person{Name: name, Email: strings.ToLower(u.Profile.Email), Phone: u.Profile.Phone, Image: u.Profile.Image72}
 		}
 		c.dirty = true
 		c.mu.Unlock()
@@ -311,7 +312,7 @@ func (c *Connector) loadAll(ctx context.Context) {
 		case ch.IsMpIM:
 			x.Group, x.Name = true, strings.TrimPrefix(ch.Purpose.Value, "Group messaging with: ")
 		default:
-			x.Group, x.Name = true, "#"+ch.Name
+			x.Group, x.Channel, x.Name = true, true, "#"+ch.Name
 		}
 		x.Account = c.Team
 	}
@@ -749,4 +750,19 @@ func firstOf(s ...string) string {
 		}
 	}
 	return ""
+}
+
+// Avatar is a person's picture (channels have none).
+func (c *Connector) Avatar(ctx context.Context, chatID, dir string) (string, error) {
+	c.mu.Lock()
+	ch := c.chats[chatID]
+	var url string
+	if ch != nil && !ch.Group {
+		url = c.users[ch.With.ID].Image
+	}
+	c.mu.Unlock()
+	if url == "" {
+		return "", nil
+	}
+	return core.FetchAvatar(ctx, url, core.AvatarPath(dir, core.Slack, chatID))
 }

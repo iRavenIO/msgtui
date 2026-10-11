@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"gitlab.com/koushamad/msgtui/people"
 	"os"
 	"path/filepath"
 	"sort"
@@ -165,30 +166,27 @@ func (m *model) execute(line string) tea.Cmd {
 		return nil
 	case "open", "o", "chat":
 		key, ok := m.cmd.Picked[arg]
-		for i, t := range m.shown {
+		var found *people.Thread
+		for i, t := range m.threads {
 			if (ok && t.Key == key) || (!ok && strings.EqualFold(t.Title, arg)) {
-				m.sel = i
-				return m.openThread()
+				found = &m.threads[i]
+				break
 			}
 		}
-		m.filter = ""
-		m.applyFilter("")
-		for i, t := range m.shown {
-			if (ok && t.Key == key) || (!ok && strings.EqualFold(t.Title, arg)) {
-				m.sel = i
-				return m.openThread()
-			}
-		}
-		if s := m.threadSuggestions(arg); len(s) == 1 {
-			for i, t := range m.shown {
-				if t.Key == s[0].ID {
-					m.sel = i
-					return m.openThread()
+		if found == nil {
+			if s := m.threadSuggestions(arg); len(s) == 1 {
+				for i, t := range m.threads {
+					if t.Key == s[0].ID {
+						found = &m.threads[i]
+					}
 				}
 			}
 		}
-		m.setStatus("No conversation "+arg, true)
-		return nil
+		if found == nil {
+			m.setStatus("No conversation "+arg, true)
+			return nil
+		}
+		return m.openKey(found.Key)
 	case "voice":
 		return m.startRecording()
 	case "read":

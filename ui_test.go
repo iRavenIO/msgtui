@@ -142,10 +142,23 @@ func runCmd(m *model, cmd tea.Cmd) {
 func TestWindowListAndConversation(t *testing.T) {
 	m, wa := world(t)
 	s := m.View()
-	for _, want := range []string{"Messages", "Sara Ahmadi", "Family", "🎤 Voice message 0:12", "Mom: Dinner on Sunday?", "Choose a conversation"} {
+	for _, want := range []string{"Messages", "★ Fav", "People", "Groups", "Channels", "Sara Ahmadi", "🎤 Voice message 0:12", " 2 ", "Choose a conversation"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the list lacks %q\n%s", want, s)
 		}
+	}
+	keys(m, "3") // Groups
+	if s := m.View(); !strings.Contains(s, "Family") || !strings.Contains(s, "Mom: Dinner on Sunday?") || strings.Contains(s, "Sara Ahmadi") {
+		t.Fatalf("the Groups tab:\n%s", s)
+	}
+	keys(m, "f") // a favourite
+	keys(m, "1")
+	if s := m.View(); !strings.Contains(s, "Family") {
+		t.Fatalf("Favourites:\n%s", s)
+	}
+	keys(m, "g", "t") // vim's next tab: People
+	if m.tab != 1 {
+		t.Fatalf("gt: tab %d", m.tab)
 	}
 	keys(m, "enter")
 	if len(wa.read) != 1 {

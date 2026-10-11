@@ -27,13 +27,14 @@ type Person struct {
 // Thread is a line of the conversation list: a person (with their chats on
 // every service) or a group.
 type Thread struct {
-	Key    string
-	Title  string
-	Person *Person // nil for a group
-	Chats  []core.Chat
-	Last   time.Time
-	Unread int
-	Muted  bool
+	Key     string
+	Title   string
+	Person  *Person // nil for a group
+	Chats   []core.Chat
+	Last    time.Time
+	Unread  int
+	Muted   bool
+	Channel bool // a broadcast channel
 }
 
 // Services are the services the thread's chats are on, newest first.
@@ -189,6 +190,7 @@ func (b *Book) Threads(chats []core.Chat) []Thread {
 			t.Last = c.Last
 		}
 		t.Muted = t.Muted || c.Muted
+		t.Channel = t.Channel || c.Channel
 	}
 	out := make([]Thread, 0, len(order))
 	for _, k := range order {

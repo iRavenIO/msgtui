@@ -71,7 +71,8 @@ type Chat struct {
 	ID      string    `json:"id"`
 	Name    string    `json:"name"`
 	Group   bool      `json:"group,omitempty"`
-	With    Handle    `json:"with,omitempty"` // the other person, when not a group
+	Channel bool      `json:"channel,omitempty"` // a broadcast channel (only some write)
+	With    Handle    `json:"with,omitempty"`    // the other person, when not a group
 	Unread  int       `json:"unread,omitempty"`
 	Last    time.Time `json:"last,omitempty"`
 	Muted   bool      `json:"muted,omitempty"`
@@ -187,6 +188,13 @@ type State struct {
 	Text      string // what to show: "connected", "offline", "scan the code" ...
 	QR        string // a code to scan to link, when linking
 	Err       string
+}
+
+// Avatars is a connector that can fetch profile pictures: the picture of a
+// chat (a person's, a group's, a channel's) saved as a file in dir; "" when
+// it has none.
+type Avatars interface {
+	Avatar(ctx context.Context, chatID, dir string) (string, error)
 }
 
 // Connector is one service.
