@@ -49,7 +49,10 @@ func runWindow() error {
 		mode = ui.ColorsTrue
 	}
 	hub := newHub(cfg)
-	adoptWatui(hub)
+	if err := adoptWatui(hub); err != nil {
+		lock.Close()
+		return err
+	}
 	hub.Load()
 	m := newModel(cfg, hub, time.Now, mode, lipgloss.HasDarkBackground())
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())

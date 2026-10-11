@@ -76,11 +76,12 @@ func sessionForWindow() (*os.File, error) {
 }
 
 // adoptWatui takes over watui's linked WhatsApp and history, once (msgtui
-// replaces watui). watui must not run afterwards: its session is moved.
-func adoptWatui(h *Hub) {
+// replaces watui). watui must not run then, nor afterwards: its session is
+// moved, and two programs on one linked device break it.
+func adoptWatui(h *Hub) error {
 	c, ok := h.conn(core.WhatsApp).(*whatsapp.Connector)
 	if !ok || c.Linked() {
-		return
+		return nil
 	}
 	home, _ := os.UserHomeDir()
 	cfgHome := os.Getenv("XDG_CONFIG_HOME")
@@ -91,11 +92,26 @@ func adoptWatui(h *Hub) {
 	if dataHome == "" {
 		dataHome = filepath.Join(home, ".local", "share")
 	}
-	if moved, err := c.Adopt(filepath.Join(cfgHome, "watui", "session.db"), filepath.Join(dataHome, "watui", "store.json")); err != nil {
-		fmt.Fprintln(os.Stderr, "msgtui: taking over watui's WhatsApp:", err)
-	} else if moved {
+	session := filepath.Join(cfgHome, "watui", "session.db")
+	if _, err := os.Stat(session); err != nil {
+		return nil // nothing to take over: msgtui links its own
+	}
+	// watui (its window or watui serve) holds this lock while it runs
+	if f, err := os.OpenFile(filepath.Join(cfgHome, "watui", "session.lock"), os.O_CREATE|os.O_RDWR, 0o600); err == nil {
+		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+			f.Close()
+			return errors.New("watui is running; stop it first (close its window, and: systemctl --user disable --now watui-serve), then msgtui takes its WhatsApp over")
+		}
+		defer f.Close()
+	}
+	moved, err := c.Adopt(session, filepath.Join(dataHome, "watui", "store.json"))
+	if err != nil {
+		return fmt.Errorf("taking over watui's WhatsApp: %v", err)
+	}
+	if moved {
 		fmt.Fprintln(os.Stderr, "msgtui: WhatsApp taken over from watui (its session and history)")
 	}
+	return nil
 }
 
 // serve is "msgtui serve".
@@ -120,7 +136,9 @@ func serve() error {
 	defer lock.Close()
 	os.Remove(handoverPath())
 	hub := newHub(cfg)
-	adoptWatui(hub)
+	if err := adoptWatui(hub); err != nil {
+		return err
+	}
 	hub.Load()
 	hub.Incoming = func(m core.Message) { tellIncoming(hub, m) }
 	hub.OnEvent = func(e core.Event) {
