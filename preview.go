@@ -10,7 +10,8 @@ import (
 
 // previewOf is the picture a message shows in its bubble: the photo when
 // it is downloaded, else the small preview the service sent along; ""
-// when there is none or the terminal cannot draw pictures. rows and cols
+// when there is none or the terminal cannot draw pictures. With the
+// pictures setting off, only a photo you downloaded is shown. rows and cols
 // are its size in cells.
 func (m *model) previewOf(x core.Message, bw int) (path string, rows, cols int) {
 	if !m.pics.ok || x.Media == nil || x.Deleted {
@@ -26,7 +27,7 @@ func (m *model) previewOf(x core.Message, bw int) (path string, rows, cols int) 
 			path = x.Media.Local
 		}
 	}
-	if path == "" && len(x.Media.Thumb) > 100 && x.Media.Thumb[0] == 0xFF && x.Media.Thumb[1] == 0xD8 {
+	if path == "" && m.cfg.Pictures && len(x.Media.Thumb) > 100 && x.Media.Thumb[0] == 0xFF && x.Media.Thumb[1] == 0xD8 {
 		path = filepath.Join(dataDir(), "thumbs", string(x.Service)+"-"+safeName(x.ID)+".jpg")
 		if _, err := os.Stat(path); err != nil {
 			_ = os.MkdirAll(filepath.Dir(path), 0o700)

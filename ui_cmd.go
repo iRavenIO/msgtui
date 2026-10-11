@@ -26,7 +26,7 @@ var windowCommands = [][2]string{
 	{"read", "mark the conversation read"},
 	{"older", "ask for older messages (also K)"},
 	{"via SERVICE", "write by this service"},
-	{"set KEY VALUE", "a setting: notify, country"},
+	{"set KEY VALUE", "a setting: notify, country, pictures (on/off)"},
 	{"help", "every key (also ?)"},
 	{"q", "quit"},
 }

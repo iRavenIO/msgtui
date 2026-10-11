@@ -84,13 +84,11 @@ func avatarColor(name string) string {
 // picture where the terminal can (it is placed over the cells after the
 // frame is drawn), else a round monogram.
 func (m *model) avatar(cv *ui.Canvas, x, y, cols, rows int, t people.Thread, bg string) {
-	if m.pics.ok {
+	if m.pics.ok && m.cfg.Pictures {
 		if path := m.hub.Avatar(t, m.avatarArrived); path != "" {
 			m.placed = append(m.placed, placed{x: x, y: y, cols: cols, rows: rows, path: path})
 			return
 		}
-	} else {
-		m.hub.Avatar(t, nil) // fetched all the same, for a terminal that draws them
 	}
 	c := avatarColor(t.Title)
 	if t.Channel {
@@ -207,6 +205,14 @@ const rowH = 3
 
 func (m *model) drawList(cv *ui.Canvas, x, y, w, h int) {
 	m.drawTabs(cv, x+1, y, w-2)
+	// the tabs are a section of their own, as in amtui's panels
+	line := ui.Style{FG: m.theme.Line()}
+	if m.focus == paneList {
+		line = ui.Style{FG: m.theme.Accent()}
+	}
+	cv.Set(x-1, y+1, '├', line)
+	cv.Text(x, y+1, strings.Repeat("─", w), ui.Style{FG: m.theme.Line()}, w)
+	cv.Set(x+w, y+1, '┤', line)
 	y += 2
 	h -= 2
 	per := max(1, h/rowH)
@@ -227,17 +233,11 @@ func (m *model) drawList(cv *ui.Canvas, x, y, w, h int) {
 			bg := m.theme.Sel()
 			if m.focus == paneList {
 				bg = m.theme.Accent()
-				st.FG = "#FFFFFF"
+				st.FG = ui.ReadableOn(bg)
 			}
 			st.BG = bg
 			faint = ui.Style{BG: bg, FG: st.FG, Faint: st.FG == ""}
-			cv.Set(x, ly, '▐', ui.Style{FG: bg})
-			cv.Set(x, ly+1, '▐', ui.Style{FG: bg})
-			cv.Set(x, ly+2, '▐', ui.Style{FG: bg})
 			cv.Fill(x+1, ly, w-2, rowH, st)
-			cv.Set(x+w-1, ly, '▌', ui.Style{FG: bg})
-			cv.Set(x+w-1, ly+1, '▌', ui.Style{FG: bg})
-			cv.Set(x+w-1, ly+2, '▌', ui.Style{FG: bg})
 		}
 		m.avatar(cv, x+2, ly, 6, 3, t, st.BG)
 		tx := x + 9
@@ -470,11 +470,32 @@ func timeLabel(t, now time.Time) string {
 	return d + " at " + clock
 }
 
+// panel draws a rounded box with a title in its top border, as amtui's
+// panels: the accent colour when it has the focus.
+func (m *model) panel(cv *ui.Canvas, x, y, w, h int, title, right string, focused bool) {
+	frame := ui.Style{FG: m.theme.Line()}
+	ts := ui.Style{Faint: true, Bold: true}
+	if focused {
+		frame = ui.Style{FG: m.theme.Accent()}
+		ts = ui.Style{FG: m.theme.Accent(), Bold: true}
+	}
+	cv.Box(x, y, w, h, frame, ui.Style{})
+	if title != "" && w > 8 {
+		n := cv.Text(x+2, y, " "+title+" ", ts, w-6)
+		_ = n
+	}
+	if right != "" && w > 20 {
+		rw := runewidth.StringWidth(right) + 2
+		cv.Text(x+w-rw-2, y, " "+right+" ", ui.Style{Faint: true}, rw)
+	}
+}
+
 func (m *model) drawConversation(cv *ui.Canvas, x, y, w, h int) {
 	t, ok := m.current()
 	if !ok {
+		m.panel(cv, x, y, w, h, "Messages", "", m.focus == paneConv)
 		if st := m.states[core.WhatsApp]; st.QR != "" {
-			m.drawQR(cv, x, y, w, h, st)
+			m.drawQR(cv, x+1, y+1, w-2, h-2, st)
 			return
 		}
 		msg := "Choose a conversation"
@@ -484,31 +505,27 @@ func (m *model) drawConversation(cv *ui.Canvas, x, y, w, h int) {
 		cv.Text(x+(w-runewidth.StringWidth(msg))/2, y+h/2, msg, ui.Style{Faint: true}, w)
 		return
 	}
-	// the header, centred as Messages': the picture, the name, the services
-	m.avatar(cv, x+(w-8)/2, y, 8, 4, t, "")
-	y += 3
-	name := t.Title
-	if m.favs[t.Key] {
-		name = "★ " + name
-	}
-	cv.Text(x+(w-runewidth.StringWidth(name))/2, y+1, name, ui.Style{Bold: true}, w)
 	var ways []string
 	for i, c := range t.Chats {
-		s := c.Service.Name()
+		s := serviceIcon(c.Service) + " " + c.Service.Name()
 		if i == m.via && len(t.Chats) > 1 {
 			s = "› " + s
 		}
 		ways = append(ways, s)
 	}
-	wl := strings.Join(ways, "  ")
-	cv.Text(x+(w-runewidth.StringWidth(wl))/2, y+2, wl, ui.Style{Faint: true}, w)
-	for cx := x; cx < x+w; cx++ {
-		cv.Set(cx, y+3, '─', ui.Style{FG: m.theme.Line()})
+	title := t.Title
+	if m.favs[t.Key] {
+		title = tabIcon(0) + " " + title
 	}
-	top := y + 4
-	bottom := y - 3 + h - 1 // the writing line
-	area := bottom - top - 1
-	lines := m.layout(t, w)
+	m.panel(cv, x, y, w, h, title, strings.Join(ways, "  "), m.focus == paneConv && !m.writing)
+	ix, iw := x+1, w-2
+	top := y + 1
+	inputY := y + h - 4 // the box to write in: three rows at the bottom
+	area := inputY - top
+	if m.replyTo != nil {
+		area--
+	}
+	lines := m.layout(t, iw)
 	end := len(lines)
 	if m.msgSel >= 0 {
 		first, last := -1, -1
@@ -528,15 +545,15 @@ func (m *model) drawConversation(cv *ui.Canvas, x, y, w, h int) {
 	for i := start; i < end; i++ {
 		l := lines[i]
 		ly := top + (i - start)
-		m.drawLine(cv, x, ly, w, l)
+		m.drawLine(cv, ix, ly, iw, l)
 		if l.msg >= 0 {
-			m.addHit(hit{x: x, y: ly, w: w, h: 1, kind: hitMessage, index: l.msg})
+			m.addHit(hit{x: ix, y: ly, w: iw, h: 1, kind: hitMessage, index: l.msg})
 		}
 	}
 	if start > 0 {
-		cv.TextRight(x, top, w-1, "↑ K older", ui.Style{Faint: true})
+		cv.TextRight(ix, top, iw-1, "↑ K older", ui.Style{Faint: true})
 	}
-	m.drawWriting(cv, x, bottom, w, t)
+	m.drawWriting(cv, ix+1, inputY, iw-2, t)
 }
 
 func (m *model) drawLine(cv *ui.Canvas, x, y, w int, l convLine) {
@@ -544,131 +561,103 @@ func (m *model) drawLine(cv *ui.Canvas, x, y, w int, l convLine) {
 	case "":
 		return
 	case "time":
-		tw := runewidth.StringWidth(l.text) + 2
-		px := x + (w-tw)/2
-		pill := m.theme.Pop()
-		cv.Set(px-1, y, '▐', ui.Style{FG: pill})
-		cv.Fill(px, y, tw, 1, ui.Style{BG: pill})
-		cv.Text(px+1, y, l.text, ui.Style{BG: pill, Faint: true}, tw-1)
-		cv.Set(px+tw, y, '▌', ui.Style{FG: pill})
+		label := "  " + l.text + "  "
+		lw := runewidth.StringWidth(label)
+		side := min(8, max(0, (w-lw)/2-2))
+		x += max(0, (w-lw)/2-2-side)
+		cv.Text(x+2, y, strings.Repeat("─", side), ui.Style{FG: m.theme.Line()}, side)
+		cv.Text(x+2+side, y, label, ui.Style{Faint: true}, lw)
+		cv.Text(x+2+side+lw, y, strings.Repeat("─", side), ui.Style{FG: m.theme.Line()}, side)
 		return
 	case "sender":
-		cv.Text(x+l.x+1, y, l.text, ui.Style{Faint: true}, w-l.x)
+		cv.Text(x+l.x+1, y, l.text, ui.Style{FG: senderColor(l.text), Bold: true}, w-l.x)
 		return
 	case "react", "receipt":
 		cv.Text(x+l.x, y, l.text, ui.Style{Faint: l.style == "receipt"}, w-l.x)
 		return
 	case "via":
-		cv.Text(x+l.x, y, l.text, ui.Style{FG: l.service.Color(), Faint: true}, w-l.x)
+		cv.Text(x+l.x, y, l.text, ui.Style{FG: m.theme.mine(l.service), Faint: true}, w-l.x)
 		return
 	}
-	bg, fg := m.theirsColor(), ""
+	// a message is a rounded box: yours in the service's colour, theirs in
+	// the quiet line colour; the selected one in the accent
+	frame := ui.Style{FG: m.theme.Line()}
 	if l.mine {
-		bg, fg = m.theme.mine(l.service), ui.ReadableOn(m.theme.mine(l.service))
+		frame = ui.Style{FG: m.theme.mine(l.service)}
 	}
 	selected := l.msg == m.msgSel && m.focus == paneConv
 	if selected {
-		bg = ui.Mix(bg, "#FFFFFF", 0.22)
-		if !m.theme.Dark && !l.mine {
-			bg = "#C7C7CC"
-		}
+		frame = ui.Style{FG: m.theme.Accent(), Bold: true}
 	}
+	bx, bw := x+l.x, l.w
 	switch l.style {
 	case "captop":
-		cv.Set(x+l.x, y, '▗', ui.Style{FG: bg})
-		cv.Text(x+l.x+1, y, strings.Repeat("▄", l.w-2), ui.Style{FG: bg}, l.w-2)
-		cv.Set(x+l.x+l.w-1, y, '▖', ui.Style{FG: bg})
+		cv.Set(bx, y, '╭', frame)
+		cv.Text(bx+1, y, strings.Repeat("─", bw-2), frame, bw-2)
+		cv.Set(bx+bw-1, y, '╮', frame)
+		if selected {
+			cv.Set(bx-2, y+1, '›', ui.Style{FG: m.theme.Accent(), Bold: true})
+		}
 		return
 	case "capbot":
-		cv.Set(x+l.x, y, '▝', ui.Style{FG: bg})
-		cv.Text(x+l.x+1, y, strings.Repeat("▀", l.w-2), ui.Style{FG: bg}, l.w-2)
-		cv.Set(x+l.x+l.w-1, y, '▘', ui.Style{FG: bg})
+		cv.Set(bx, y, '╰', frame)
+		cv.Text(bx+1, y, strings.Repeat("─", bw-2), frame, bw-2)
+		cv.Set(bx+bw-1, y, '╯', frame)
 		return
-	case "img", "imgrow":
-		cv.Fill(x+l.x, y, l.w, 1, ui.Style{BG: bg})
+	}
+	cv.Set(bx, y, '│', frame)
+	cv.Set(bx+bw-1, y, '│', frame)
+	if l.style == "img" || l.style == "imgrow" {
 		if l.style == "img" {
-			m.placed = append(m.placed, placed{x: x + l.x + 2, y: y, cols: l.imgCols, rows: l.imgRows, path: l.text, rect: true})
+			m.placed = append(m.placed, placed{x: bx + 2, y: y, cols: l.imgCols, rows: l.imgRows, path: l.text, rect: true})
 		}
 		return
 	}
-	// rounded ends: half blocks in the bubble's colour
-	edge := ui.Style{FG: bg}
-	left, right := '▐', '▌'
-	if l.first && l.last {
-		left, right = '▐', '▌'
-	}
-	cv.Set(x+l.x, y, left, edge)
-	cv.Fill(x+l.x+1, y, l.w-2, 1, ui.Style{BG: bg})
-	cv.Set(x+l.x+l.w-1, y, right, edge)
-	if selected {
-		mx := x + l.x - 2
-		if l.mine {
-			mx = x + l.x - 2
-		}
-		cv.Set(mx, y, '›', ui.Style{FG: m.theme.Accent(), Bold: true})
-	}
-	tx := x + l.x + 2
-	st := ui.Style{BG: bg, FG: fg}
+	st := ui.Style{}
 	switch l.style {
 	case "quote", "deleted", "edited":
 		st.Faint, st.Italic = true, true
-		if l.mine {
-			st.Faint, st.FG = false, "#D8F0DD"
-			if l.service != core.WhatsApp {
-				st.FG = "#D6E9FF"
-			}
-		}
 	case "media":
 		st.Bold = true
+		st.FG = m.theme.Accent()
 	}
-	cv.Text(tx, y, l.text, st, l.w-3)
+	cv.Text(bx+2, y, l.text, st, bw-3)
 }
 
-// drawWriting is iMessage's rounded line: the service's name as the
-// placeholder, the reply above it.
+// drawWriting is the box to write in, under the messages: who it goes to
+// and by which service, the text, the reply above it.
 func (m *model) drawWriting(cv *ui.Canvas, x, y, w int, t people.Thread) {
-	field := m.theirsColor()
-	if !m.theme.Dark {
-		field = "#F2F2F7"
+	via := core.WhatsApp
+	if len(t.Chats) > 0 {
+		via = t.Chats[min(m.via, len(t.Chats)-1)].Service
+	}
+	frame := ui.Style{FG: m.theme.Line()}
+	if m.writing {
+		frame = ui.Style{FG: m.theme.mine(via), Bold: true}
 	}
 	if m.rec != nil {
-		el := time.Since(m.rec.started)
-		edge := ui.Style{FG: ui.AppleRed}
-		cv.Set(x+2, y, '▐', edge)
-		cv.Fill(x+3, y, w-6, 1, ui.Style{BG: ui.AppleRed})
-		cv.Set(x+w-3, y, '▌', edge)
-		cv.Text(x+4, y, fmt.Sprintf("● Recording %s     enter send · esc drop", clock(el)), ui.Style{BG: ui.AppleRed, FG: "#FFFFFF", Bold: true}, w-8)
-		return
+		frame = ui.Style{FG: ui.AppleRed, Bold: true}
 	}
+	cv.Box(x, y, w, 3, frame, ui.Style{})
+	cv.Text(x+2, y, " "+serviceIcon(via)+" "+via.Name()+" ", ui.Style{FG: m.theme.mine(via), Bold: true}, w-4)
 	if m.replyTo != nil {
 		who := firstOf(m.replyTo.From.Name, "them")
 		if m.replyTo.FromMe {
 			who = "yourself"
 		}
-		cv.Text(x+4, y-1, "↩ Replying to "+who+": "+summary(*m.replyTo), ui.Style{Faint: true, Italic: true}, w-8)
+		cv.Text(x+1, y-1, "↩ Replying to "+who+": "+summary(*m.replyTo), ui.Style{Faint: true, Italic: true}, w-2)
 	}
-	via := core.WhatsApp
-	if len(t.Chats) > 0 {
-		via = t.Chats[min(m.via, len(t.Chats)-1)].Service
+	ix, iw := x+2, w-4
+	if m.rec != nil {
+		cv.Text(ix, y+1, fmt.Sprintf("● Recording %s     enter send · esc drop", clock(time.Since(m.rec.started))), ui.Style{FG: ui.AppleRed, Bold: true}, iw)
+		return
 	}
-	cv.Text(x+1, y, "+", ui.Style{Faint: true, Bold: true}, 1)
-	edge := ui.Style{FG: field}
-	if m.writing {
-		edge.FG = ui.Mix(field, m.theme.mine(via), 0.35)
-	}
-	fx, fw := x+3, w-6
-	cv.Set(fx, y, '▐', edge)
-	cv.Fill(fx+1, y, fw-2, 1, ui.Style{BG: edge.FG})
-	cv.Set(fx+fw-1, y, '▌', edge)
-	st := ui.Style{BG: edge.FG}
-	ix, iw := fx+2, fw-6
-	cv.Text(fx+fw-3, y, "🎤", st, 2)
 	val := m.input.Value()
 	if !m.writing {
 		if val == "" {
-			cv.Text(ix, y, via.Name(), ui.Style{BG: st.BG, Faint: true}, iw)
+			cv.Text(ix, y+1, "Message "+t.Title+"   (i to write, ctrl-r for a voice message)", ui.Style{Faint: true}, iw)
 		} else {
-			cv.Text(ix, y, val, st, iw)
+			cv.Text(ix, y+1, val, ui.Style{}, iw)
 		}
 		return
 	}
@@ -678,16 +667,16 @@ func (m *model) drawWriting(cv *ui.Canvas, x, y, w int, t people.Thread) {
 	for runewidth.StringWidth(before) > iw-2 && len([]rune(before)) > 0 {
 		before = string([]rune(before)[1:])
 	}
-	k := cv.Text(ix, y, before, st, iw-1)
+	k := cv.Text(ix, y+1, before, ui.Style{}, iw-1)
 	cur := ' '
 	if pos < len(r) {
 		cur = r[pos]
 	}
-	cv.Set(ix+k, y, cur, ui.Style{BG: m.theme.mine(via), FG: ui.ReadableOn(m.theme.mine(via))})
+	cv.Set(ix+k, y+1, cur, ui.Style{BG: m.theme.Accent(), FG: ui.ReadableOn(m.theme.Accent())})
 	if pos+1 < len(r) {
-		cv.Text(ix+k+1, y, string(r[pos+1:]), st, iw-k-1)
+		cv.Text(ix+k+1, y+1, string(r[pos+1:]), ui.Style{}, iw-k-1)
 	}
 	if val == "" {
-		cv.Text(ix+1, y, via.Name(), ui.Style{BG: st.BG, Faint: true}, iw-1)
+		cv.Text(ix+1, y+1, "Message "+t.Title, ui.Style{Faint: true}, iw-1)
 	}
 }

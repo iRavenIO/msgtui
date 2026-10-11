@@ -19,12 +19,16 @@ type Config struct {
 	Country string // the calling code for numbers written without one
 	Enter   string // "send" (enter sends, alt-enter a new line) or "newline"
 	Signal  string // the linked Signal number (msgtui login signal)
+	// Pictures shows profile pictures and photo previews by itself
+	// (fetching them); off, only what you download (d, o, p) is shown
+	Pictures bool
 }
 
 var configKeys = map[string]string{
-	"notify":  "what new messages are told to: off, susu, or a command",
-	"country": "the calling code for local numbers in the contacts (31 for the Netherlands)",
-	"signal":  "the linked Signal number (msgtui login signal sets it)",
+	"notify":   "what new messages are told to: off, susu, or a command",
+	"country":  "the calling code for local numbers in the contacts (31 for the Netherlands)",
+	"signal":   "the linked Signal number (msgtui login signal sets it)",
+	"pictures": "on: fetch and show profile pictures and photo previews by itself; off (default): only what you download",
 }
 
 func configDir() string  { return fsx.ConfigDir("msgtui") }
@@ -73,6 +77,15 @@ func (c *Config) set(key, val string) error {
 		c.Country = v
 	case "signal":
 		c.Signal = val
+	case "pictures":
+		switch strings.ToLower(val) {
+		case "on", "yes", "true", "1":
+			c.Pictures = true
+		case "off", "no", "false", "0", "":
+			c.Pictures = false
+		default:
+			return fmt.Errorf("pictures is on or off, not %q", val)
+		}
 	default:
 		return fmt.Errorf("unknown setting %q", key)
 	}

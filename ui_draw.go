@@ -61,13 +61,15 @@ func (m *model) View() string {
 	lw := m.listW()
 	m.drawToolbar(cv)
 	if !m.narrow() || m.focus == paneList {
-		m.drawList(cv, 0, 2, lw, m.h-3)
+		listW := lw
+		if m.narrow() {
+			listW = m.w
+		}
+		m.panel(cv, 0, 1, listW, m.h-2, "Conversations", "", m.focus == paneList)
+		m.drawList(cv, 1, 2, listW-2, m.h-4)
 	}
 	if !m.narrow() {
-		for y := 1; y < m.h-1; y++ {
-			cv.Set(lw, y, '│', ui.Style{FG: m.theme.Line()})
-		}
-		m.drawConversation(cv, lw+1, 1, m.w-lw-1, m.h-2)
+		m.drawConversation(cv, lw, 1, m.w-lw, m.h-2)
 	} else if m.focus == paneConv {
 		m.drawConversation(cv, 0, 1, m.w, m.h-2)
 	}
@@ -432,7 +434,8 @@ func helpLines() [][2]string {
 		{"p", "play a voice message or audio (again: stop)"},
 		{"S", "save it to Downloads"},
 		{"ctrl-r", "record a voice message: enter sends, esc drops"},
-		{"", "photos show in the message where the terminal draws pictures (foot)"},
+		{"", "photos you downloaded show in the message (where the terminal draws pictures)"},
+		{"", ":set pictures on: profile pictures and previews too, fetched by themselves"},
 		{"", ""},
 		{"#", "Writing"},
 		{"enter", "send"},
