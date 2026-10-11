@@ -19,8 +19,10 @@ type Config struct {
 	Country string // the calling code for numbers written without one
 	Enter   string // "send" (enter sends, alt-enter a new line) or "newline"
 	Signal  string // the linked Signal number (msgtui login signal)
-	// Pictures shows profile pictures and photo previews by itself
-	// (fetching them); off, only what you download (d, o, p) is shown
+	// Avatars fetches and shows profile pictures (on by default)
+	Avatars bool
+	// Pictures shows photo previews by itself; off (the default), only
+	// what you download (d, o, p) is shown
 	Pictures bool
 }
 
@@ -28,7 +30,8 @@ var configKeys = map[string]string{
 	"notify":   "what new messages are told to: off, susu, or a command",
 	"country":  "the calling code for local numbers in the contacts (31 for the Netherlands)",
 	"signal":   "the linked Signal number (msgtui login signal sets it)",
-	"pictures": "on: fetch and show profile pictures and photo previews by itself; off (default): only what you download",
+	"avatars":  "on (default): fetch and show profile pictures; off: monograms only",
+	"pictures": "on: show photo previews by themselves; off (default): only photos you download",
 }
 
 func configDir() string  { return fsx.ConfigDir("msgtui") }
@@ -37,7 +40,7 @@ func dataDir() string    { return fsx.DataDir("msgtui") }
 func mediaDir() string   { return filepath.Join(dataDir(), "media") }
 
 func loadConfig() (Config, error) {
-	cfg := Config{Country: "31"}
+	cfg := Config{Country: "31", Avatars: true}
 	f, err := os.Open(configPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return cfg, nil
@@ -77,14 +80,19 @@ func (c *Config) set(key, val string) error {
 		c.Country = v
 	case "signal":
 		c.Signal = val
-	case "pictures":
+	case "avatars", "pictures":
+		var on bool
 		switch strings.ToLower(val) {
 		case "on", "yes", "true", "1":
-			c.Pictures = true
+			on = true
 		case "off", "no", "false", "0", "":
-			c.Pictures = false
 		default:
-			return fmt.Errorf("pictures is on or off, not %q", val)
+			return fmt.Errorf("%s is on or off, not %q", key, val)
+		}
+		if key == "avatars" {
+			c.Avatars = on
+		} else {
+			c.Pictures = on
 		}
 	default:
 		return fmt.Errorf("unknown setting %q", key)

@@ -84,7 +84,7 @@ func avatarColor(name string) string {
 // picture where the terminal can (it is placed over the cells after the
 // frame is drawn), else a round monogram.
 func (m *model) avatar(cv *ui.Canvas, x, y, cols, rows int, t people.Thread, bg string) {
-	if m.pics.ok && m.cfg.Pictures {
+	if m.pics.ok && m.cfg.Avatars {
 		if path := m.hub.Avatar(t, m.avatarArrived); path != "" {
 			m.placed = append(m.placed, placed{x: x, y: y, cols: cols, rows: rows, path: path})
 			return
