@@ -15,16 +15,14 @@ import (
 // The config file: ~/.config/msgtui/config, "key = value" lines.
 
 type Config struct {
-	Notify   string // tell new messages: off, susu, or a command
-	Country  string // the calling code for numbers written without one
-	Enter    string // "send" (enter sends, alt-enter a new line) or "newline"
-	IMessage string // the Mac's iMessage bridge (msgtui login imessage)
+	Notify  string // tell new messages: off, susu, or a command
+	Country string // the calling code for numbers written without one
+	Enter   string // "send" (enter sends, alt-enter a new line) or "newline"
 }
 
 var configKeys = map[string]string{
-	"notify":   "what new messages are told to: off, susu, or a command",
-	"country":  "the calling code for local numbers in the contacts (31 for the Netherlands)",
-	"imessage": "the Mac's iMessage bridge, http://ADDRESS:7643 (msgtui login imessage sets it)",
+	"notify":  "what new messages are told to: off, susu, or a command",
+	"country": "the calling code for local numbers in the contacts (31 for the Netherlands)",
 }
 
 func configDir() string  { return fsx.ConfigDir("msgtui") }
@@ -71,8 +69,6 @@ func (c *Config) set(key, val string) error {
 			}
 		}
 		c.Country = v
-	case "imessage":
-		c.IMessage = val
 	default:
 		return fmt.Errorf("unknown setting %q", key)
 	}

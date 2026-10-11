@@ -112,7 +112,7 @@ func (m *model) drawToolbar(cv *ui.Canvas) {
 	}
 	// each service's state, on the right
 	x := m.w - 1
-	for _, s := range []core.Service{core.Signal, core.Slack, core.IMessage, core.Telegram, core.WhatsApp} {
+	for _, s := range []core.Service{core.Slack, core.Telegram, core.WhatsApp} {
 		state, known := m.states[s]
 		if !known || strings.HasPrefix(state.Text, "not linked") || strings.HasPrefix(state.Text, "not set up") {
 			continue // a service that is not linked is not shown

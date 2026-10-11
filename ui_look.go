@@ -13,7 +13,7 @@ import (
 	"gitlab.com/koushamad/msgtui/people"
 )
 
-// The look of iMessage: monogram avatars in the list; rounded bubbles
+// The look of Apple's Messages: monogram avatars in the list; rounded bubbles
 // (yours in the service's colour, as iMessage is blue and SMS green;
 // theirs grey) that run together when one person writes several; the
 // time centred between gaps; "Delivered" or "Read" under your last

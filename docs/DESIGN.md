@@ -1,7 +1,7 @@
 # msgtui
 
 Apple's Messages in the terminal, for every service at once: WhatsApp,
-Telegram, iMessage, Slack and Signal. It replaces watui. One list of
+Telegram and Slack. It replaces watui. One list of
 conversations, one look for every message, and people instead of
 accounts: a person from the contacts (contui) gathers all their
 handles, so writing to Sara offers every way to reach her.
@@ -18,10 +18,10 @@ handles, so writing to Sara offers every way to reach her.
   edit, a receipt, a chat change) come to the app on one channel.
   - WhatsApp: whatsmeow (from watui, the same linked device and history).
   - Telegram: gotd/td (pure Go, a user account).
-  - iMessage: a small helper on the Mac (reads Messages' database, sends
-    through Messages), reached over the tailnet.
+  - iMessage: not done. Apple offers no sign-in for other apps, and a
+    helper on the Mac reading Messages' database was not safe enough.
   - Slack: Slack's API with a browser sign-in.
-  - Signal: a bundled helper (to be decided by what runs on arm64).
+  - Signal: open (signal-cli on this computer, not through a Mac).
 - **people**: contacts (contui's cache) merged with what each service
   knows. Phone numbers are matched in E.164 form (the country from the
   config for local numbers), emails by address, Telegram and Slack by
@@ -50,4 +50,4 @@ handles, so writing to Sara offers every way to reach her.
 
 1. core, store, people, the WhatsApp connector, the window, media,
    serve, commands; watui retired (its session carried over).
-2. Telegram. 3. iMessage (with the Mac helper). 4. Slack. 5. Signal.
+2. Telegram (done). 3. Slack (done). 4. Signal (open). iMessage: dropped.
