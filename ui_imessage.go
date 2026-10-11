@@ -1,0 +1,503 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/mattn/go-runewidth"
+	"gitlab.com/koushamad/tuikit/ui"
+
+	"gitlab.com/koushamad/msgtui/core"
+	"gitlab.com/koushamad/msgtui/people"
+)
+
+// The look of iMessage: monogram avatars in the list; rounded bubbles
+// (yours in the service's colour, as iMessage is blue and SMS green;
+// theirs grey) that run together when one person writes several; the
+// time centred between gaps; "Delivered" or "Read" under your last
+// message; a rounded line to write in, named after the service.
+
+// mineColor: your bubbles, in the service's colour.
+func mineColor(s core.Service) string {
+	switch s {
+	case core.IMessage:
+		return "#0A84FF"
+	case core.WhatsApp:
+		return "#30B350"
+	case core.Telegram:
+		return "#2A9FD8"
+	case core.Signal:
+		return "#3A76F0"
+	case core.Slack:
+		return "#7C3A82"
+	}
+	return "#0A84FF"
+}
+
+func (m *model) theirsColor() string {
+	if m.theme.Dark {
+		return "#3B3B3D"
+	}
+	return "#E9E9EB"
+}
+
+func (m *model) monogramColor() string {
+	if m.theme.Dark {
+		return "#636366"
+	}
+	return "#A2A2A7"
+}
+
+// initials: "SA" for Sara Ahmadi; the first letters of two words.
+func initials(name string) string {
+	var out []rune
+	for _, w := range strings.Fields(name) {
+		for _, r := range w {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				out = append(out, unicode.ToUpper(r))
+				break
+			}
+		}
+		if len(out) == 2 {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return "?"
+	}
+	return string(out)
+}
+
+// monogram draws a round grey avatar with initials, 4 cells wide.
+func (m *model) monogram(cv *ui.Canvas, x, y int, t people.Thread, bg string) {
+	c := m.monogramColor()
+	edge := ui.Style{FG: c, BG: bg}
+	inner := ui.Style{BG: c, FG: "#FFFFFF", Bold: true}
+	cv.Set(x, y, '▐', edge)
+	cv.Fill(x+1, y, 2, 1, inner)
+	cv.Set(x+3, y, '▌', edge)
+	label := initials(t.Title)
+	if t.Group() {
+		label = "👥"
+	}
+	if runewidth.StringWidth(label) == 1 {
+		cv.Text(x+1, y, " "+label, inner, 2)
+	} else {
+		cv.Text(x+1, y, label, inner, 2)
+	}
+}
+
+// Each conversation: avatar, name and time, then the last message.
+const rowH = 2
+
+func (m *model) drawList(cv *ui.Canvas, x, y, w, h int) {
+	per := max(1, h/rowH)
+	if m.sel < m.top {
+		m.top = m.sel
+	}
+	if m.sel >= m.top+per {
+		m.top = m.sel - per + 1
+	}
+	m.top = max(0, min(m.top, len(m.shown)-per))
+	for i := 0; i < per && m.top+i < len(m.shown); i++ {
+		idx := m.top + i
+		t := m.shown[idx]
+		ly := y + i*rowH
+		st := ui.Style{}
+		faint := ui.Style{Faint: true}
+		if idx == m.sel {
+			st.BG = m.theme.Sel()
+			if m.focus == paneList {
+				st = ui.Style{BG: m.theme.Accent(), FG: "#FFFFFF"}
+			}
+			faint = ui.Style{BG: st.BG, FG: st.FG, Faint: st.FG == ""}
+			cv.Fill(x, ly, w, rowH, st)
+		}
+		if t.Unread > 0 {
+			dot := st
+			if st.FG == "" {
+				dot.FG = m.theme.Accent()
+			}
+			cv.Set(x, ly, '●', dot)
+		}
+		m.monogram(cv, x+1, ly, t, st.BG)
+		when := whenLabel(t.Last, m.now()) + " ›"
+		ww := runewidth.StringWidth(when)
+		bold := st
+		bold.Bold = true
+		n := cv.Text(x+6, ly, t.Title, bold, w-ww-9)
+		sx := x + 6 + n + 1
+		for _, s := range t.Services() {
+			if sx >= x+w-ww-2 {
+				break
+			}
+			cv.Set(sx, ly, '•', ui.Style{FG: s.Color(), BG: st.BG})
+			sx++
+		}
+		cv.TextRight(x, ly, w-1, when, faint)
+		cv.Text(x+6, ly+1, m.lastLine(t), faint, w-7)
+		m.addHit(hit{x: x, y: ly, w: w, h: rowH, kind: hitThread, index: idx})
+	}
+	if len(m.shown) == 0 {
+		msg := "No conversations yet"
+		if m.filter != "" {
+			msg = "Nobody called " + m.filter
+		}
+		cv.Text(x+3, y+1, msg, ui.Style{Faint: true}, w-4)
+	}
+}
+
+// A line of the drawn conversation.
+type convLine struct {
+	text    string
+	x       int // from the left edge of the conversation
+	w       int // the bubble's width
+	style   string
+	msg     int // which message (-1: none)
+	mine    bool
+	service core.Service
+	first   bool // the bubble's first line
+	last    bool // the bubble's last line
+}
+
+func (m *model) bubbleW(w int) int { return max(20, min(60, w*3/5)) }
+
+// layout turns the messages into lines, newest at the bottom.
+func (m *model) layout(t people.Thread, w int) []convLine {
+	var out []convLine
+	bw := m.bubbleW(w)
+	multi := len(t.Services()) > 1
+	lastMine := -1
+	for i := len(m.msgs) - 1; i >= 0; i-- {
+		if m.msgs[i].FromMe {
+			lastMine = i
+			break
+		}
+	}
+	for i, x := range m.msgs {
+		var prev *core.Message
+		if i > 0 {
+			prev = &m.msgs[i-1]
+		}
+		// the time, centred, after a gap (as iMessage)
+		if prev == nil || x.Time.Sub(prev.Time) > 15*time.Minute || dayLabel(x.Time, m.now()) != dayLabel(prev.Time, m.now()) {
+			out = append(out, convLine{msg: -1}, convLine{text: timeLabel(x.Time, m.now()), msg: -1, style: "time"}, convLine{msg: -1})
+		} else {
+			out = append(out, convLine{msg: -1}) // a little room between bubbles, as iMessage
+		}
+		run := prev != nil && prev.FromMe == x.FromMe && prev.From.ID == x.From.ID && x.Time.Sub(prev.Time) <= 15*time.Minute
+		if t.Group() && !x.FromMe && !run {
+			out = append(out, convLine{text: firstOf(x.From.Name, x.From.Phone, "someone"), x: 2, msg: i, style: "sender"})
+		}
+		var body, kinds []string
+		if x.Reply != nil {
+			q := strings.Join(strings.Fields(x.Reply.Text), " ")
+			if x.Reply.From != "" {
+				q = x.Reply.From + ": " + q
+			}
+			body = append(body, runewidth.Truncate("↩ "+q, bw-4, "…"))
+			kinds = append(kinds, "quote")
+		}
+		switch {
+		case x.Deleted:
+			body = append(body, "This message was deleted")
+			kinds = append(kinds, "deleted")
+		default:
+			if label := mediaLabel(x); label != "" {
+				info := []string{label}
+				if x.Media != nil {
+					if s := size(x.Media.Size); s != "" && x.Kind != core.Voice && x.Kind != core.Sticker {
+						info = append(info, s)
+					}
+					switch {
+					case x.Media.Local != "":
+						info = append(info, "o open")
+					case x.Kind == core.Voice || x.Kind == core.Audio:
+						info = append(info, "p play")
+					default:
+						info = append(info, "d download")
+					}
+				}
+				body = append(body, strings.Join(info, " · "))
+				kinds = append(kinds, "media")
+			}
+			if x.Text != "" {
+				for _, l := range ui.Wrap(x.Text, bw-4) {
+					body = append(body, l)
+					kinds = append(kinds, "text")
+				}
+			}
+		}
+		if x.Edited {
+			body = append(body, "edited")
+			kinds = append(kinds, "edited")
+		}
+		inner := 0
+		for _, l := range body {
+			inner = max(inner, runewidth.StringWidth(l))
+		}
+		bwide := min(bw, inner+4)
+		xpos := 2
+		if x.FromMe {
+			xpos = w - bwide - 2
+		}
+		for j, l := range body {
+			out = append(out, convLine{text: l, x: xpos, w: bwide, style: kinds[j], msg: i, mine: x.FromMe,
+				service: x.Service, first: j == 0, last: j == len(body)-1})
+		}
+		if len(x.Reactions) > 0 {
+			rl := reactionLine(x.Reactions)
+			rx := xpos + 1
+			if x.FromMe {
+				rx = xpos + bwide - runewidth.StringWidth(rl) - 1
+			}
+			out = append(out, convLine{text: rl, x: rx, style: "react", msg: i})
+		}
+		// iMessage's "Delivered" / "Read" under your last message; the
+		// service when the person has several
+		if i == lastMine {
+			label := map[core.Status]string{core.Pending: "Sending…", core.Sent: "Sent", core.Delivered: "Delivered",
+				core.Read: "Read", core.Failed: "Not Delivered"}[x.Status]
+			if x.Status == core.Read {
+				label += " " + x.Time.In(m.now().Location()).Format("15:04")
+			}
+			if multi {
+				label = x.Service.Name() + " · " + label
+			}
+			out = append(out, convLine{text: label, x: w - 2 - runewidth.StringWidth(label), style: "receipt", msg: i})
+		} else if multi && !x.FromMe && (i == len(m.msgs)-1 || m.msgs[i+1].From.ID != x.From.ID) {
+			out = append(out, convLine{text: x.Service.Name(), x: xpos + 1, style: "via", msg: i, service: x.Service})
+		}
+	}
+	return out
+}
+
+func reactionLine(r map[string]string) string {
+	count := map[string]int{}
+	var order []string
+	for _, e := range r {
+		if count[e] == 0 {
+			order = append(order, e)
+		}
+		count[e]++
+	}
+	var parts []string
+	for _, e := range order {
+		p := e
+		if count[e] > 1 {
+			p += fmt.Sprint(count[e])
+		}
+		parts = append(parts, p)
+	}
+	return strings.Join(parts, " ")
+}
+
+// timeLabel: "Today 11:58", "Yesterday 09:10", "Monday 14:00", "6 Oct 2026 at 14:00".
+func timeLabel(t, now time.Time) string {
+	d := dayLabel(t, now)
+	clock := t.In(now.Location()).Format("15:04")
+	switch d {
+	case "Today", "Yesterday":
+		return d + " " + clock
+	}
+	if now.Sub(t) < 6*24*time.Hour {
+		return d + " " + clock
+	}
+	return d + " at " + clock
+}
+
+func (m *model) drawConversation(cv *ui.Canvas, x, y, w, h int) {
+	t, ok := m.current()
+	if !ok {
+		if st := m.states[core.WhatsApp]; st.QR != "" {
+			m.drawQR(cv, x, y, w, h, st)
+			return
+		}
+		msg := "Choose a conversation"
+		if len(m.threads) == 0 {
+			msg = "No conversations yet"
+		}
+		cv.Text(x+(w-runewidth.StringWidth(msg))/2, y+h/2, msg, ui.Style{Faint: true}, w)
+		return
+	}
+	// the header, centred as iMessage's: the avatar, the name, the services
+	m.monogram(cv, x+(w-4)/2, y, t, "")
+	name := t.Title
+	cv.Text(x+(w-runewidth.StringWidth(name))/2, y+1, name, ui.Style{Bold: true}, w)
+	var ways []string
+	for i, c := range t.Chats {
+		s := c.Service.Name()
+		if i == m.via && len(t.Chats) > 1 {
+			s = "› " + s
+		}
+		ways = append(ways, s)
+	}
+	wl := strings.Join(ways, "  ")
+	cv.Text(x+(w-runewidth.StringWidth(wl))/2, y+2, wl, ui.Style{Faint: true}, w)
+	for cx := x; cx < x+w; cx++ {
+		cv.Set(cx, y+3, '─', ui.Style{FG: m.theme.Line()})
+	}
+	top := y + 4
+	bottom := y + h - 1 // the writing line
+	area := bottom - top - 1
+	lines := m.layout(t, w)
+	end := len(lines)
+	if m.msgSel >= 0 {
+		first, last := -1, -1
+		for i, l := range lines {
+			if l.msg == m.msgSel {
+				if first < 0 {
+					first = i
+				}
+				last = i
+			}
+		}
+		if last >= 0 {
+			end = max(min(len(lines), last+3), min(len(lines), first+area))
+		}
+	}
+	start := max(0, end-area)
+	for i := start; i < end; i++ {
+		l := lines[i]
+		ly := top + (i - start)
+		m.drawLine(cv, x, ly, w, l)
+		if l.msg >= 0 {
+			m.addHit(hit{x: x, y: ly, w: w, h: 1, kind: hitMessage, index: l.msg})
+		}
+	}
+	if start > 0 {
+		cv.TextRight(x, top, w-1, "↑ K older", ui.Style{Faint: true})
+	}
+	m.drawWriting(cv, x, bottom, w, t)
+}
+
+func (m *model) drawLine(cv *ui.Canvas, x, y, w int, l convLine) {
+	switch l.style {
+	case "":
+		return
+	case "time":
+		cv.Text(x+(w-runewidth.StringWidth(l.text))/2, y, l.text, ui.Style{Faint: true}, w)
+		return
+	case "sender":
+		cv.Text(x+l.x+1, y, l.text, ui.Style{Faint: true}, w-l.x)
+		return
+	case "react", "receipt":
+		cv.Text(x+l.x, y, l.text, ui.Style{Faint: l.style == "receipt"}, w-l.x)
+		return
+	case "via":
+		cv.Text(x+l.x, y, l.text, ui.Style{FG: l.service.Color(), Faint: true}, w-l.x)
+		return
+	}
+	bg, fg := m.theirsColor(), ""
+	if l.mine {
+		bg, fg = mineColor(l.service), "#FFFFFF"
+	}
+	selected := l.msg == m.msgSel && m.focus == paneConv
+	if selected {
+		bg = ui.Mix(bg, "#FFFFFF", 0.22)
+		if !m.theme.Dark && !l.mine {
+			bg = "#C7C7CC"
+		}
+	}
+	// rounded ends: half blocks in the bubble's colour
+	edge := ui.Style{FG: bg}
+	left, right := '▐', '▌'
+	if l.first && l.last {
+		left, right = '▐', '▌'
+	}
+	cv.Set(x+l.x, y, left, edge)
+	cv.Fill(x+l.x+1, y, l.w-2, 1, ui.Style{BG: bg})
+	cv.Set(x+l.x+l.w-1, y, right, edge)
+	if selected {
+		mx := x + l.x - 2
+		if l.mine {
+			mx = x + l.x - 2
+		}
+		cv.Set(mx, y, '›', ui.Style{FG: m.theme.Accent(), Bold: true})
+	}
+	tx := x + l.x + 2
+	st := ui.Style{BG: bg, FG: fg}
+	switch l.style {
+	case "quote", "deleted", "edited":
+		st.Faint, st.Italic = true, true
+		if l.mine {
+			st.Faint, st.FG = false, "#D8F0DD"
+			if l.service != core.WhatsApp {
+				st.FG = "#D6E9FF"
+			}
+		}
+	case "media":
+		st.Bold = true
+	}
+	cv.Text(tx, y, l.text, st, l.w-3)
+}
+
+// drawWriting is iMessage's rounded line: the service's name as the
+// placeholder, the reply above it.
+func (m *model) drawWriting(cv *ui.Canvas, x, y, w int, t people.Thread) {
+	field := m.theirsColor()
+	if !m.theme.Dark {
+		field = "#F2F2F7"
+	}
+	if m.rec != nil {
+		el := time.Since(m.rec.started)
+		edge := ui.Style{FG: ui.AppleRed}
+		cv.Set(x+2, y, '▐', edge)
+		cv.Fill(x+3, y, w-6, 1, ui.Style{BG: ui.AppleRed})
+		cv.Set(x+w-3, y, '▌', edge)
+		cv.Text(x+4, y, fmt.Sprintf("● Recording %s     enter send · esc drop", clock(el)), ui.Style{BG: ui.AppleRed, FG: "#FFFFFF", Bold: true}, w-8)
+		return
+	}
+	if m.replyTo != nil {
+		who := firstOf(m.replyTo.From.Name, "them")
+		if m.replyTo.FromMe {
+			who = "yourself"
+		}
+		cv.Text(x+4, y-1, "↩ Replying to "+who+": "+summary(*m.replyTo), ui.Style{Faint: true, Italic: true}, w-8)
+	}
+	via := core.WhatsApp
+	if len(t.Chats) > 0 {
+		via = t.Chats[min(m.via, len(t.Chats)-1)].Service
+	}
+	cv.Text(x+1, y, "+", ui.Style{Faint: true, Bold: true}, 1)
+	edge := ui.Style{FG: field}
+	if m.writing {
+		edge.FG = ui.Mix(field, mineColor(via), 0.35)
+	}
+	fx, fw := x+3, w-6
+	cv.Set(fx, y, '▐', edge)
+	cv.Fill(fx+1, y, fw-2, 1, ui.Style{BG: edge.FG})
+	cv.Set(fx+fw-1, y, '▌', edge)
+	st := ui.Style{BG: edge.FG}
+	ix, iw := fx+2, fw-6
+	cv.Text(fx+fw-3, y, "🎤", st, 2)
+	val := m.input.Value()
+	if !m.writing {
+		if val == "" {
+			cv.Text(ix, y, via.Name(), ui.Style{BG: st.BG, Faint: true}, iw)
+		} else {
+			cv.Text(ix, y, val, st, iw)
+		}
+		return
+	}
+	r := []rune(val)
+	pos := min(m.input.Position(), len(r))
+	before := string(r[:pos])
+	for runewidth.StringWidth(before) > iw-2 && len([]rune(before)) > 0 {
+		before = string([]rune(before)[1:])
+	}
+	k := cv.Text(ix, y, before, st, iw-1)
+	cur := ' '
+	if pos < len(r) {
+		cur = r[pos]
+	}
+	cv.Set(ix+k, y, cur, ui.Style{BG: mineColor(via), FG: "#FFFFFF"})
+	if pos+1 < len(r) {
+		cv.Text(ix+k+1, y, string(r[pos+1:]), st, iw-k-1)
+	}
+	if val == "" {
+		cv.Text(ix+1, y, via.Name(), ui.Style{BG: st.BG, Faint: true}, iw-1)
+	}
+}

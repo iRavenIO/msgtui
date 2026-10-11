@@ -152,7 +152,7 @@ func TestWindowListAndConversation(t *testing.T) {
 		t.Fatal("opening should mark it read")
 	}
 	s = m.View()
-	for _, want := range []string{"Yesterday", "Today", "Hi! How are you?", "Good, thanks", "✓✓", "📷 Photo · 1.2 MB", "Look at this", "🎤 Voice message 0:12", "❤", "WhatsApp ›"} {
+	for _, want := range []string{"Yesterday 11:00", "Today 11:58", "Hi! How are you?", "Good, thanks", "📷 Photo · 1.2 MB · d download", "Look at this", "🎤 Voice message 0:12 · p play", "❤", "SA", "WhatsApp"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the conversation lacks %q\n%s", want, s)
 		}
