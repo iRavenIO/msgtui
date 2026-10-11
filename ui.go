@@ -60,6 +60,7 @@ func runWindow() error {
 	hub.Incoming = func(msg core.Message) { tellIncoming(hub, msg) }
 	ctx, cancel := context.WithCancel(context.Background())
 	hub.Start(ctx)
+	startControl(hub) // susu and the commands use the window's connections
 	_, err = p.Run()
 	cancel()
 	hub.Close()
