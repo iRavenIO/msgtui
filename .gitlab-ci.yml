@@ -1,0 +1,68 @@
+# Every push: vet for Linux and macOS, run the tests.
+# The default branch also gets a snapshot build (nothing is published).
+# A v* tag builds and publishes the release, the Homebrew cask, the AUR
+# package, and then rebuilds the apt/dnf/apk repositories.
+
+stages: [test, build, publish]
+
+variables:
+  GOTOOLCHAIN: auto
+  # Keep downloaded modules between jobs; the first job fills the cache.
+  GOPATH: $CI_PROJECT_DIR/.go
+  GORELEASER_IMAGE: goreleaser/goreleaser:v2.18.2
+
+default:
+  interruptible: true
+  cache:
+    key:
+      files: [go.sum]
+    paths: [.go/pkg/mod/]
+
+test:
+  stage: test
+  image: golang:1.27
+  script:
+    - go vet ./...
+    - GOOS=darwin go vet ./...
+    - go test ./...
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG =~ /^v/
+
+snapshot:
+  stage: build
+  image:
+    name: $GORELEASER_IMAGE
+    entrypoint: [""]
+  variables:
+    GIT_DEPTH: 0
+  script:
+    - goreleaser release --snapshot --clean
+  artifacts:
+    paths: [dist/*.tar.gz, dist/*.deb, dist/*.rpm, dist/*.apk, dist/*.pkg.tar.zst, dist/checksums.txt]
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+release:
+  stage: build
+  image:
+    name: $GORELEASER_IMAGE
+    entrypoint: [""]
+  interruptible: false
+  variables:
+    GIT_DEPTH: 0
+    GITLAB_TOKEN: $CI_JOB_TOKEN
+  script:
+    - goreleaser release --clean
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+
+packages:
+  stage: publish
+  trigger:
+    project: koushamad/packages
+    branch: main
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/

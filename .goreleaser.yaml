@@ -1,0 +1,98 @@
+version: 2
+project_name: msgtui
+
+builds:
+  - env: [CGO_ENABLED=0, 'TELEGRAM_API_ID={{ if index .Env "TELEGRAM_API_ID" }}{{ .Env.TELEGRAM_API_ID }}{{ end }}', 'TELEGRAM_API_HASH={{ if index .Env "TELEGRAM_API_HASH" }}{{ .Env.TELEGRAM_API_HASH }}{{ end }}']
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Tag }} -X main.telegramAppID={{ .Env.TELEGRAM_API_ID }} -X main.telegramAppHash={{ .Env.TELEGRAM_API_HASH }}"]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE, README.md]
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  filters:
+    exclude: ["^Merge "]
+
+nfpms:
+  - package_name: msgtui
+    vendor: kousha
+    maintainer: kousha <kousha@iraven.io>
+    homepage: https://gitlab.com/koushamad/msgtui
+    description: "One messenger in the terminal: WhatsApp, Telegram, Signal and Slack"
+    license: MIT
+    formats: [deb, rpm, apk, archlinux]
+    file_name_template: "{{ .ConventionalFileName }}"
+    contents:
+      - src: LICENSE
+        dst: /usr/share/licenses/msgtui/LICENSE
+    # Signed when the release pipeline has the keys (see koushamad/packages).
+    rpm:
+      signature:
+        key_file: '{{ if isEnvSet "GPG_KEY_FILE" }}{{ .Env.GPG_KEY_FILE }}{{ end }}'
+    apk:
+      signature:
+        key_file: '{{ if isEnvSet "APK_KEY_FILE" }}{{ .Env.APK_KEY_FILE }}{{ end }}'
+        key_name: koushamad-packages
+
+homebrew_casks:
+  - name: msgtui
+    homepage: https://gitlab.com/koushamad/msgtui
+    description: "One messenger in the terminal: WhatsApp, Telegram, Signal and Slack"
+    license: MIT
+    repository:
+      owner: koushamad
+      name: homebrew-tap
+      git:
+        url: git@gitlab.com:koushamad/homebrew-tap.git
+        private_key: '{{ index .Env "TAP_SSH_KEY" }}'
+    commit_author:
+      name: kousha
+      email: kousha@iraven.io
+    skip_upload: '{{ if isEnvSet "TAP_SSH_KEY" }}false{{ else }}true{{ end }}'
+    # The binaries are not signed by Apple, so clear the download quarantine.
+    # Homebrew 7 wants the declarative postflight_steps, which GoReleaser
+    # 2.18 cannot generate yet, hence the custom block.
+    custom_block: |
+      postflight_steps do
+        on_macos do
+          run "/usr/bin/xattr",
+              args:           ["-dr", "com.apple.quarantine", "msgtui"],
+              chdir:          ".",
+              writable_paths: ["msgtui"],
+              must_succeed:   false
+        end
+      end
+
+aurs:
+  - name: msgtui-bin
+    homepage: https://gitlab.com/koushamad/msgtui
+    description: "One messenger in the terminal: WhatsApp, Telegram, Signal and Slack"
+    license: MIT
+    maintainers: ["kousha <kousha@iraven.io>"]
+    private_key: '{{ index .Env "AUR_SSH_KEY" }}'
+    git_url: ssh://aur@aur.archlinux.org/msgtui-bin.git
+    commit_author:
+      name: kousha
+      email: kousha@iraven.io
+    skip_upload: '{{ if isEnvSet "AUR_SSH_KEY" }}false{{ else }}true{{ end }}'
+    package: |-
+      install -Dm755 "./msgtui" "${pkgdir}/usr/bin/msgtui"
+      install -Dm644 "./LICENSE" "${pkgdir}/usr/share/licenses/msgtui/LICENSE"
+
+release:
+  gitlab:
+    owner: koushamad
+    name: msgtui
+
+gitlab_urls:
+  use_job_token: true
+  use_package_registry: true
