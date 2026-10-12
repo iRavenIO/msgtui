@@ -18,6 +18,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"gitlab.com/koushamad/tuikit/clip"
 	"gitlab.com/koushamad/tuikit/cmdline"
+	"gitlab.com/koushamad/tuikit/fsx"
 	"gitlab.com/koushamad/tuikit/ui"
 	"golang.org/x/term"
 
@@ -163,7 +164,7 @@ func (m *model) saveFavs() {
 	sort.Strings(keys)
 	b, _ := json.Marshal(keys)
 	_ = os.MkdirAll(dataDir(), 0o700)
-	_ = os.WriteFile(favsPath(), b, 0o600)
+	_ = fsx.WriteFileAtomic(favsPath(), b, 0o600) // msgtui serve reads it for each new message
 }
 
 // inTab says whether a conversation belongs to a tab.

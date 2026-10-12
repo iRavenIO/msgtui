@@ -36,6 +36,24 @@ msgtui config [KEY [VALUE]]     notify (off, susu, a command), country (31),
 
 In the window, `?` shows every key and `:` opens the command line.
 
+## Events
+
+With `notify` on, each new message is handed over as a JSON list of
+events (tuikit's notify format: `source`, `kind`, `id`, `title`, `short`,
+`detail`, `account`, `sender`, `known`, `personal`, `at`, `expires`) with
+two more optional keys:
+
+- `chat_kind`: `person`, `group` or `channel`, from the service's own
+  conversation type. WhatsApp: a group JID is a group, a newsletter is a
+  channel. Telegram: a basic group and a supergroup are groups, a
+  broadcast channel is a channel. Slack: a direct message is a person, a
+  group DM is a group, a channel is a channel. Signal: a group is a group.
+- `favourite`: `true` when the conversation is in the Favourites tab (left
+  out when it is not).
+
+A reader that does not know these keys reads the event as before. Hidden
+and ignored conversations never produce an event.
+
 ## Build
 
 ```

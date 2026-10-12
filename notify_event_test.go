@@ -1,0 +1,187 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"gitlab.com/koushamad/tuikit/notify"
+
+	"gitlab.com/koushamad/msgtui/core"
+	"gitlab.com/koushamad/msgtui/people"
+)
+
+func eventWorld() []people.Thread {
+	sara := core.Handle{Service: core.Telegram, ID: "u1", Name: "Sara"}
+	chats := []core.Chat{
+		{Service: core.Telegram, ID: "u1", Name: "Sara", With: sara, Last: now},
+		{Service: core.Telegram, ID: "c2", Name: "Family", Group: true, Last: now},
+		{Service: core.Telegram, ID: "ch3", Name: "Football", Group: true, Last: now},
+		{Service: core.Telegram, ID: "ch4", Name: "News", Group: true, Channel: true, Last: now},
+		{Service: core.WhatsApp, ID: "120@newsletter", Name: "Updates", Channel: true, With: core.Handle{Service: core.WhatsApp, ID: "120@newsletter"}, Last: now},
+		{Service: core.Telegram, ID: "c5", Name: "Secret", Group: true, Last: now},
+		{Service: core.Telegram, ID: "c6", Name: "Noise", Group: true, Last: now},
+		{Service: core.WhatsApp, ID: "31600@s.whatsapp.net", Name: "Reza", With: core.Handle{Service: core.WhatsApp, ID: "31600@s.whatsapp.net", Name: "Reza"}, Last: now},
+		{Service: core.WhatsApp, ID: "123-456@g.us", Name: "Team", Group: true, Last: now},
+		{Service: core.WhatsApp, ID: "999@g.us", Name: "Muted crowd", Group: true, Last: now},
+		{Service: core.WhatsApp, ID: "121@newsletter", Name: "Starred news", Channel: true, With: core.Handle{Service: core.WhatsApp, ID: "121@newsletter"}, Last: now},
+		{Service: core.Slack, ID: "D1", Name: "mina", With: core.Handle{Service: core.Slack, ID: "U1", Name: "mina"}, Last: now},
+		{Service: core.Slack, ID: "G1", Name: "mina, omid", Group: true, Last: now},
+		{Service: core.Slack, ID: "C1", Name: "#general", Group: true, Channel: true, Last: now},
+		{Service: core.Signal, ID: "group:abc", Name: "Friends", Group: true, Last: now},
+		{Service: core.Signal, ID: "+31611", Name: "Nima", With: core.Handle{Service: core.Signal, ID: "+31611", Name: "Nima"}, Last: now},
+	}
+	// As the WhatsApp connector makes them: a newsletter is not a group,
+	// so its handle is the newsletter itself.
+	return (&people.Book{}).Threads(chats)
+}
+
+func TestIncomingEventKindAndFavourite(t *testing.T) {
+	os.Remove(listsPath())
+	defer os.Remove(listsPath())
+	if err := saveLists(map[string]bool{"group:telegram:c5": true, "group:telegram:c404": true},
+		map[string]bool{"group:telegram:c6": true, "group:whatsapp:999@g.us": true, "handle:slack:U404": true}); err != nil {
+		t.Fatal(err)
+	}
+	threads := eventWorld()
+	favs := map[string]bool{"group:telegram:c2": true, "group:telegram:ch4": true, "group:whatsapp:123-456@g.us": true,
+		"handle:whatsapp:121@newsletter": true, "group:slack:C1": true, "handle:signal:+31611": true}
+	cases := []struct {
+		name, svc, chat string
+		ok              bool
+		kind            string
+		fav, personal   bool
+	}{
+		{"person", "telegram", "u1", true, chatPerson, false, true},
+		{"favourite group", "telegram", "c2", true, chatGroup, true, false},
+		{"other group (a supergroup)", "telegram", "ch3", true, chatGroup, false, false},
+		{"favourite channel", "telegram", "ch4", true, chatChannel, true, false},
+		{"whatsapp newsletter", "whatsapp", "120@newsletter", true, chatChannel, false, false},
+		{"whatsapp person", "whatsapp", "31600@s.whatsapp.net", true, chatPerson, false, true},
+		{"whatsapp favourite group", "whatsapp", "123-456@g.us", true, chatGroup, true, false},
+		{"whatsapp favourite newsletter", "whatsapp", "121@newsletter", true, chatChannel, true, false},
+		{"slack dm", "slack", "D1", true, chatPerson, false, true},
+		{"slack group dm", "slack", "G1", true, chatGroup, false, false},
+		{"slack favourite channel", "slack", "C1", true, chatChannel, true, false},
+		{"signal group", "signal", "group:abc", true, chatGroup, false, false},
+		{"signal favourite person", "signal", "+31611", true, chatPerson, true, true},
+		{"hidden", "telegram", "c5", false, "", false, false},
+		{"ignored", "telegram", "c6", false, "", false, false},
+		{"ignored whatsapp group", "whatsapp", "999@g.us", false, "", false, false},
+		{"hidden, not listed yet", "telegram", "c404", false, "", false, false},
+		{"unknown chat", "telegram", "u99", true, chatPerson, false, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m := core.Message{Service: core.Service(c.svc), ChatID: c.chat, ID: "m1", From: core.Handle{Name: "Ali"}, Kind: core.Text, Text: "hi"}
+			ev, ok := incomingEvent(threads, favs, m, now)
+			if ok != c.ok {
+				t.Fatalf("told = %v", ok)
+			}
+			if !ok {
+				return
+			}
+			if ev.ChatKind != c.kind || ev.Favourite != c.fav || ev.Personal != c.personal {
+				t.Fatalf("%+v", ev)
+			}
+			if ev.Source != "msgtui" || ev.Kind != "message" || ev.ID != c.svc+":m1" || !ev.Expires.Equal(now.Add(6*time.Hour)) {
+				t.Fatalf("%+v", ev)
+			}
+		})
+	}
+}
+
+// The new fields are optional JSON: an old reader (notify.Event) reads the
+// event as before, and a person's event without a favourite has no
+// "favourite" key.
+func TestMessageEventJSON(t *testing.T) {
+	ev := messageEvent{Event: notify.Event{Source: "msgtui", Kind: "message", ID: "telegram:1", Title: "x", At: now},
+		ChatKind: chatGroup, Favourite: true}
+	b, err := json.Marshal([]messageEvent{ev})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw []map[string]any
+	if json.Unmarshal(b, &raw) != nil || raw[0]["chat_kind"] != "group" || raw[0]["favourite"] != true || raw[0]["source"] != "msgtui" {
+		t.Fatalf("%s", b)
+	}
+	var old []notify.Event
+	if json.Unmarshal(b, &old) != nil || old[0].ID != "telegram:1" || old[0].Title != "x" {
+		t.Fatalf("%s", b)
+	}
+	b, _ = json.Marshal(messageEvent{Event: notify.Event{ID: "1"}, ChatKind: chatPerson})
+	var one map[string]any
+	_ = json.Unmarshal(b, &one)
+	if _, has := one["favourite"]; has {
+		t.Fatalf("%s", b)
+	}
+}
+
+func TestSendEventsToACommand(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "got")
+	ev := messageEvent{Event: notify.Event{Source: "msgtui", Kind: "message", ID: "1", Title: "T"}, ChatKind: chatChannel}
+	if err := sendEvents(context.Background(), "cat > "+out, ev); err != nil {
+		t.Fatal(err)
+	}
+	var got []messageEvent
+	data, _ := os.ReadFile(out)
+	if json.Unmarshal(data, &got) != nil || len(got) != 1 || got[0].ChatKind != chatChannel || got[0].ID != "1" {
+		t.Fatalf("%s", data)
+	}
+	if err := sendEvents(context.Background(), "off", ev); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A hidden or ignored conversation never reaches the notify setting, end
+// to end; a favourite read from the Favourites file is marked.
+func TestTellIncomingHiddenNeverSent(t *testing.T) {
+	os.Remove(listsPath())
+	defer os.Remove(listsPath())
+	if err := saveLists(map[string]bool{"group:telegram:c5": true}, map[string]bool{"group:telegram:c8": true}); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(dataDir(), 0o700)
+	if err := os.WriteFile(favsPath(), []byte(`["group:telegram:c9"]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(favsPath())
+	tg := &fake{svc: core.Telegram, msgs: map[string][]core.Message{},
+		chats: []core.Chat{{Service: core.Telegram, ID: "c5", Name: "Secret", Group: true, Last: now},
+			{Service: core.Telegram, ID: "c8", Name: "Noise", Group: true, Last: now}}}
+	h := &Hub{cfg: Config{Notify: "true"}, conns: []core.Connector{tg}, book: &people.Book{}}
+	old := sendEvents
+	defer func() { sendEvents = old }()
+	sent := make(chan messageEvent, 1)
+	sendEvents = func(_ context.Context, _ string, evs ...messageEvent) error { sent <- evs[0]; return nil }
+	tellIncoming(h, core.Message{Service: core.Telegram, ChatID: "c5", ID: "x", Text: "private"})
+	tellIncoming(h, core.Message{Service: core.Telegram, ChatID: "c8", ID: "z", Text: "ignored"})
+	select {
+	case ev := <-sent:
+		t.Fatalf("told: %+v", ev)
+	case <-time.After(200 * time.Millisecond):
+	}
+	h.conns[0].(*fake).chats = append(tg.chats, core.Chat{Service: core.Telegram, ID: "c7", Name: "Open", Group: true, Last: now})
+	tellIncoming(h, core.Message{Service: core.Telegram, ChatID: "c7", ID: "y", Text: "hello"})
+	select {
+	case ev := <-sent:
+		if ev.ChatKind != chatGroup || ev.Favourite {
+			t.Fatalf("%+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("an open group was not told")
+	}
+	h.conns[0].(*fake).chats = append(h.conns[0].(*fake).chats, core.Chat{Service: core.Telegram, ID: "c9", Name: "Fav", Group: true, Last: now})
+	tellIncoming(h, core.Message{Service: core.Telegram, ChatID: "c9", ID: "w", Text: "hello"})
+	select {
+	case ev := <-sent:
+		if ev.ChatKind != chatGroup || !ev.Favourite {
+			t.Fatalf("%+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a favourite group was not told")
+	}
+}

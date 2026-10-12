@@ -239,9 +239,10 @@ func TestSessionHandover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	handover := handoverPath() // read here: the goroutine may outlive the override
 	go func() {
 		for i := 0; i < 100; i++ {
-			if _, err := os.Stat(handoverPath()); err == nil {
+			if _, err := os.Stat(handover); err == nil {
 				bg.Close()
 				return
 			}

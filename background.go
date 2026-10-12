@@ -182,41 +182,12 @@ func tellIncoming(h *Hub, m core.Message) {
 	if !notify.On(setting) {
 		return
 	}
-	for _, t := range h.Threads() {
-		for _, c := range t.Chats {
-			if c.Service == m.Service && c.ID == m.ChatID && private(t.Key) {
-				return // hidden or ignored: never told
-			}
-		}
+	ev, ok := incomingEvent(h.Threads(), loadFavs(), m, time.Now())
+	if !ok {
+		return
 	}
-	who := firstOf(m.From.Name, m.From.Phone, "someone")
-	where, personal := "", true
-	known := false
-	for _, t := range h.Threads() {
-		for _, c := range t.Chats {
-			if c.Service != m.Service || c.ID != m.ChatID {
-				continue
-			}
-			if t.Group() {
-				where, personal = " in "+t.Title, false
-			} else {
-				known = strings.HasPrefix(t.Person.ID, "card:")
-				if known {
-					who = t.Person.Name
-				}
-			}
-		}
-	}
-	text := m.Text
-	if label := mediaLabel(m); label != "" {
-		text = strings.TrimSpace(label + " " + text)
-	}
-	ev := notify.Event{Source: "msgtui", Kind: "message", ID: string(m.Service) + ":" + m.ID,
-		Title: m.Service.Name() + " message from " + who + where + ".",
-		Short: who + where, Detail: who + where + ": " + text, Sender: who, Known: known, Personal: personal,
-		Account: m.Service.Name(), At: time.Now(), Expires: time.Now().Add(6 * time.Hour)}
 	go func() {
-		if err := notify.Send(context.Background(), setting, ev); err != nil {
+		if err := sendEvents(context.Background(), setting, ev); err != nil {
 			fmt.Fprintln(os.Stderr, "msgtui:", err)
 		}
 	}()
