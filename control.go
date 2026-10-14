@@ -49,16 +49,17 @@ type response struct {
 // media itself is downloaded only by media REF.
 type messageDetail struct {
 	messageOut
-	Chat    string  `json:"chat"`
-	Where   string  `json:"where,omitempty"` // the conversation's name
-	Mime    string  `json:"mime,omitempty"`
-	Name    string  `json:"name,omitempty"`
-	Size    int64   `json:"size,omitempty"`
-	Seconds float64 `json:"seconds,omitempty"`
-	Width   int     `json:"width,omitempty"`
-	Height  int     `json:"height,omitempty"`
-	Thumb   []byte  `json:"thumb,omitempty"` // a small JPEG
-	Local   string  `json:"local,omitempty"` // the file, when it is downloaded already
+	Chat    string     `json:"chat"`
+	Where   string     `json:"where,omitempty"` // the conversation's name
+	Mime    string     `json:"mime,omitempty"`
+	Name    string     `json:"name,omitempty"`
+	Size    int64      `json:"size,omitempty"`
+	Seconds float64    `json:"seconds,omitempty"`
+	Width   int        `json:"width,omitempty"`
+	Height  int        `json:"height,omitempty"`
+	Thumb   []byte     `json:"thumb,omitempty"` // a small JPEG
+	Local   string     `json:"local,omitempty"` // the file, when it is downloaded already
+	Link    *core.Link `json:"link,omitempty"`  // the preview the service sent with a link
 }
 
 type threadOut struct {
@@ -326,7 +327,12 @@ func detailOf(t people.Thread, m core.Message) *messageDetail {
 	d := &messageDetail{messageOut: messageOf(m), Chat: string(m.Service) + ":" + m.ChatID, Where: t.Title}
 	if md := m.Media; md != nil {
 		d.Mime, d.Name, d.Size, d.Seconds = md.Mime, md.Name, md.Size, md.Duration.Seconds()
-		d.Width, d.Height, d.Thumb, d.Local = md.Width, md.Height, md.Thumb, md.Local
+		d.Width, d.Height, d.Thumb, d.Local = md.Width, md.Height, core.StrippedJPEG(md.Thumb), md.Local
+	}
+	if l := m.Link; l != nil {
+		c := *l
+		c.Thumb = core.StrippedJPEG(l.Thumb)
+		d.Link = &c
 	}
 	return d
 }

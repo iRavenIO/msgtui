@@ -111,6 +111,16 @@ type Media struct {
 	Local    string        `json:"local,omitempty"` // the file, once downloaded
 }
 
+// Link is the preview of a link in a message, as the sender's app made it
+// and the service carried it: nothing is fetched from the web for it.
+type Link struct {
+	URL         string `json:"url,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	Site        string `json:"site,omitempty"`
+	Thumb       []byte `json:"thumb,omitempty"` // a small JPEG
+}
+
 // Quote is the message a reply answers.
 type Quote struct {
 	ID   string `json:"id"`
@@ -140,6 +150,7 @@ type Message struct {
 	Kind      Kind              `json:"kind"`
 	Text      string            `json:"text,omitempty"`
 	Media     *Media            `json:"media,omitempty"`
+	Link      *Link             `json:"link,omitempty"` // the preview the service sent with a link
 	Reply     *Quote            `json:"reply,omitempty"`
 	Forwarded bool              `json:"forwarded,omitempty"`
 	Edited    bool              `json:"edited,omitempty"`

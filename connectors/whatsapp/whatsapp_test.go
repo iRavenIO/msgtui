@@ -100,3 +100,24 @@ func TestMessagesAndChanges(t *testing.T) {
 		t.Fatal("file names")
 	}
 }
+
+func TestALinksPreviewIsKept(t *testing.T) {
+	c := New(t.TempDir())
+	c.events = make(chan core.Event, 10)
+	c.handle(msg("L1", time.Now(), false, &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+		Text: proto.String("look https://go.dev/blog"), MatchedText: proto.String("https://go.dev/blog"),
+		Title: proto.String("The Go Blog"), Description: proto.String("News from the Go team"), JPEGThumbnail: []byte{0xff, 0xd8, 1}}}))
+	c.handle(msg("L2", time.Now(), false, &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+		Text: proto.String("plain https://x.com"), MatchedText: proto.String("https://x.com")}}))
+	ms := c.Messages(sara.String())
+	if len(ms) != 2 {
+		t.Fatalf("%d messages", len(ms))
+	}
+	l := ms[0].Link
+	if l == nil || l.URL != "https://go.dev/blog" || l.Title != "The Go Blog" || l.Description != "News from the Go team" || len(l.Thumb) != 3 {
+		t.Fatalf("the preview: %+v", ms[0])
+	}
+	if ms[1].Link != nil {
+		t.Error("a link without a preview has none")
+	}
+}

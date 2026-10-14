@@ -322,3 +322,14 @@ func TestOneMessageAndItsMedia(t *testing.T) {
 	}
 	keys(m, "H")
 }
+
+func TestAMessagesLinkPreviewGoesOut(t *testing.T) {
+	l := &core.Link{URL: "https://go.dev/blog", Title: "The Go Blog", Thumb: []byte{1, 20, 30, 7}}
+	d := detailOf(people.Thread{Title: "Sara"}, core.Message{Service: core.Telegram, ChatID: "u7", ID: "t1", Kind: core.Text, Link: l})
+	if d.Link == nil || d.Link.Title != "The Go Blog" || d.Link.Thumb[0] != 0xff {
+		t.Fatalf("the preview with a JPEG picture: %+v", d.Link)
+	}
+	if l.Thumb[0] != 1 {
+		t.Error("the stored message is left as it is")
+	}
+}

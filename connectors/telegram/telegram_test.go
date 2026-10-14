@@ -63,3 +63,25 @@ func TestConvertAndChanges(t *testing.T) {
 		t.Fatalf("loaded: %v %d", err, len(d.Messages(key)))
 	}
 }
+
+func TestALinksPreviewIsKept(t *testing.T) {
+	c := New(t.TempDir(), App{})
+	c.self = 1
+	m := &tg.Message{ID: 20, Date: int(time.Now().Unix()), PeerID: &tg.PeerUser{UserID: 7}, Message: "see https://go.dev/blog",
+		Media: &tg.MessageMediaWebPage{Webpage: &tg.WebPage{URL: "https://go.dev/blog", SiteName: "go.dev", Title: "The Go Blog",
+			Description: "News from the Go team", Photo: &tg.Photo{Sizes: []tg.PhotoSizeClass{&tg.PhotoStrippedSize{Type: "i", Bytes: []byte{1, 20, 30, 7}}}}}}}
+	x := c.convert(m, "u7", 0, 0).Message
+	l := x.Link
+	if x.Kind != core.Text || x.Text != "see https://go.dev/blog" || l == nil || l.Title != "The Go Blog" || l.Site != "go.dev" ||
+		l.Description != "News from the Go team" || l.URL != "https://go.dev/blog" {
+		t.Fatalf("the preview: %+v", x)
+	}
+	if len(l.Thumb) < 600 || l.Thumb[0] != 0xff || l.Thumb[1] != 0xd8 {
+		t.Error("its picture is a JPEG again")
+	}
+	bare := &tg.Message{ID: 21, Date: int(time.Now().Unix()), PeerID: &tg.PeerUser{UserID: 7}, Message: "x.com",
+		Media: &tg.MessageMediaWebPage{Webpage: &tg.WebPageEmpty{}}}
+	if c.convert(bare, "u7", 0, 0).Link != nil {
+		t.Error("no preview when the service had none")
+	}
+}

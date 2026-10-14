@@ -694,6 +694,9 @@ func (c *Connector) convert(info types.MessageInfo, raw *waE2E.Message) (stored,
 	case raw.GetExtendedTextMessage() != nil:
 		e := raw.GetExtendedTextMessage()
 		m.Kind, m.Text, ctxInfo = core.Text, e.GetText(), e.GetContextInfo()
+		if e.GetMatchedText() != "" && (e.GetTitle() != "" || e.GetDescription() != "" || len(e.GetJPEGThumbnail()) > 0) {
+			m.Link = &core.Link{URL: e.GetMatchedText(), Title: e.GetTitle(), Description: e.GetDescription(), Thumb: e.GetJPEGThumbnail()}
+		}
 	case raw.GetImageMessage() != nil:
 		e := raw.GetImageMessage()
 		m.Kind, m.Text, ctxInfo = core.Photo, e.GetCaption(), e.GetContextInfo()

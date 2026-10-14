@@ -372,6 +372,26 @@ func (m *model) layout(t people.Thread, w int) []convLine {
 				}
 			}
 		}
+		if l := x.Link; l != nil && !x.Deleted {
+			// the link's preview, as the sender's app made it
+			if t := strings.Join(strings.Fields(l.Title), " "); t != "" {
+				body = append(body, runewidth.Truncate("▎"+t, bw-4, "…"))
+				kinds = append(kinds, "linktitle")
+			}
+			if d := strings.Join(strings.Fields(l.Description), " "); d != "" {
+				for j, dl := range ui.Wrap(d, bw-5) {
+					if j == 2 {
+						break // two lines of it at most
+					}
+					body = append(body, "▎"+dl)
+					kinds = append(kinds, "linkdesc")
+				}
+			}
+			if site := firstOf(l.Site, linkHost(l.URL)); site != "" {
+				body = append(body, runewidth.Truncate("▎"+site, bw-4, "…"))
+				kinds = append(kinds, "linkdesc")
+			}
+		}
 		if x.Edited {
 			body = append(body, "edited")
 			kinds = append(kinds, "edited")
@@ -617,9 +637,11 @@ func (m *model) drawLine(cv *ui.Canvas, x, y, w int, l convLine) {
 	switch l.style {
 	case "quote", "deleted", "edited":
 		st.Faint, st.Italic = true, true
-	case "media":
+	case "media", "linktitle":
 		st.Bold = true
 		st.FG = m.theme.Accent()
+	case "linkdesc":
+		st.Faint = true
 	}
 	cv.Text(bx+2, y, l.text, st, bw-3)
 }

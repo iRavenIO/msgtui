@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,11 +28,12 @@ func (m *model) previewOf(x core.Message, bw int) (path string, rows, cols int) 
 			path = x.Media.Local
 		}
 	}
-	if path == "" && m.cfg.Pictures && len(x.Media.Thumb) > 100 && x.Media.Thumb[0] == 0xFF && x.Media.Thumb[1] == 0xD8 {
+	thumb := core.StrippedJPEG(x.Media.Thumb) // Telegram's come without their header
+	if path == "" && m.cfg.Pictures && len(thumb) > 100 && thumb[0] == 0xFF && thumb[1] == 0xD8 {
 		path = filepath.Join(dataDir(), "thumbs", string(x.Service)+"-"+safeName(x.ID)+".jpg")
 		if _, err := os.Stat(path); err != nil {
 			_ = os.MkdirAll(filepath.Dir(path), 0o700)
-			if os.WriteFile(path, x.Media.Thumb, 0o600) != nil {
+			if os.WriteFile(path, thumb, 0o600) != nil {
 				return "", 0, 0
 			}
 		}
@@ -56,4 +58,13 @@ func safeName(s string) string {
 		}
 		return '_'
 	}, s)
+}
+
+// linkHost is a link's site, for a preview that names none.
+func linkHost(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimPrefix(u.Hostname(), "www.")
 }

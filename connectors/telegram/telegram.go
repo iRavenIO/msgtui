@@ -544,7 +544,7 @@ func (c *Connector) convert(m *tg.Message, key string, readIn, readOut int) stor
 						x.Media.Width, x.Media.Height = ps.W, ps.H
 					}
 				case *tg.PhotoStrippedSize:
-					x.Media.Thumb = ps.Bytes
+					x.Media.Thumb = core.StrippedJPEG(ps.Bytes)
 				}
 			}
 			x.Media.Size = int64(bestSize)
@@ -580,6 +580,17 @@ func (c *Connector) convert(m *tg.Message, key string, readIn, readOut int) stor
 				}
 			}
 			s.Loc = &fileLoc{Kind: "document", ID: d.ID, Hash: d.AccessHash, Ref: d.FileReference}
+		}
+	case *tg.MessageMediaWebPage:
+		if wp, ok := md.Webpage.(*tg.WebPage); ok && (wp.Title != "" || wp.Description != "" || wp.Photo != nil) {
+			x.Link = &core.Link{URL: wp.URL, Title: wp.Title, Description: wp.Description, Site: wp.SiteName}
+			if p, ok := wp.Photo.(*tg.Photo); ok {
+				for _, sz := range p.Sizes {
+					if ps, ok := sz.(*tg.PhotoStrippedSize); ok {
+						x.Link.Thumb = core.StrippedJPEG(ps.Bytes)
+					}
+				}
+			}
 		}
 	case *tg.MessageMediaGeo:
 		if g, ok := md.Geo.(*tg.GeoPoint); ok {

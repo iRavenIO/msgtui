@@ -17,6 +17,8 @@ working like Apple's Messages, with vim's keys. WhatsApp, Telegram, Slack and Si
 - Rounded panels, each message in its own box, profile pictures where the
   terminal draws them (foot, WezTerm, iTerm2), colours from the Omarchy
   theme. Photo previews only with `pictures = on`.
+- A link shows the preview the sender's app made (title, description,
+  site), as WhatsApp and Telegram carry it; nothing is fetched from the web.
 - `msgtui serve` stays connected in the background and can tell new
   messages to an assistant (`notify = susu`, or any command).
 
@@ -29,6 +31,8 @@ msgtui unread [--json]          conversations with unread messages, and those me
 msgtui chats [QUERY] [--json]   conversations, newest first
 msgtui read NAME [N] [--json]   the newest N messages (20) of a conversation
 msgtui send NAME TEXT [--via whatsapp] [--file PATH]
+msgtui message SERVICE:ID [--json]   one message: its media, its link preview
+msgtui media SERVICE:ID         download a message's media (never for an assistant)
 msgtui login telegram|slack|signal   link another service (WhatsApp links in the window)
 msgtui config [KEY [VALUE]]     notify (off, susu, a command), country (31),
                                 avatars (on), pictures (off)
