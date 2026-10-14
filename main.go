@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"gitlab.com/koushamad/tuikit/approve"
 	"gitlab.com/koushamad/tuikit/cli"
 )
 
@@ -26,6 +27,8 @@ const usage = `msgtui: Messages in the terminal, for WhatsApp, Telegram, Slack a
   msgtui chats [QUERY] [--json]   conversations, newest first
   msgtui read NAME [N] [--json]   the newest N messages (20) of a conversation
   msgtui send NAME TEXT [--via whatsapp] [--file PATH]
+  msgtui message SERVICE:ID [--json]   one message (as its notify event names it) and what it carries
+  msgtui media SERVICE:ID         download that message's media; prints the file (never for an assistant)
   msgtui config [KEY [VALUE]]     notify (off, susu, a command), country (31)
 
 A conversation is a person (with every service they are on) or a group;
@@ -62,6 +65,8 @@ func dispatch(cmd string, args []string, out io.Writer) error {
 		return configCmd(out, args)
 	case "unread", "chats", "read", "send":
 		return remoteCmd(out, cmd, args)
+	case "message", "media":
+		return messageCmd(out, cmd, args)
 	}
 	return fmt.Errorf("unknown command %q; see msgtui help", cmd)
 }
@@ -158,6 +163,48 @@ func remoteCmd(out io.Writer, cmd string, args []string) error {
 	if cmd == "send" {
 		fmt.Fprintln(out, "Sent.")
 	}
+	return nil
+}
+
+// messageCmd is "msgtui message REF [--json]" (one message and what it
+// carries) and "msgtui media REF" (downloads its media, prints the file);
+// REF is "service:id", as the notify event names the message.
+func messageCmd(out io.Writer, cmd string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "")
+	fs.SetOutput(io.Discard)
+	rest, err := cli.ParseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) != 1 {
+		return fmt.Errorf("msgtui %s SERVICE:ID", cmd)
+	}
+	if cmd == "media" && approve.FromAgent(os.Getpid()) {
+		return errAgentMedia // also when no msgtui runs and this process reads itself
+	}
+	resp, err := ask(request{Cmd: cmd, Ref: rest[0]})
+	if err != nil {
+		return err
+	}
+	if resp.Error != "" {
+		return errors.New(resp.Error)
+	}
+	if cmd == "media" {
+		fmt.Fprintln(out, resp.Path)
+		return nil
+	}
+	if *asJSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(resp.Message)
+	}
+	m := resp.Message
+	text := m.Text
+	if m.Media != "" {
+		text = strings.TrimSpace(m.Media + " " + text)
+	}
+	fmt.Fprintf(out, "%s  %s %s: %s\n", m.Where, m.Time.Local().Format("15:04"), m.From, text)
 	return nil
 }
 

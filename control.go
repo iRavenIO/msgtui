@@ -34,11 +34,31 @@ type request struct {
 	Query string `json:"query,omitempty"`
 	N     int    `json:"n,omitempty"`
 	All   bool   `json:"all,omitempty"` // hidden and ignored too (for the person, never for assistants)
+	Ref   string `json:"ref,omitempty"` // one message: "service:id", as its notify event names it
 }
 
 type response struct {
-	Threads []threadOut `json:"threads,omitempty"`
-	Error   string      `json:"error,omitempty"`
+	Threads []threadOut    `json:"threads,omitempty"`
+	Message *messageDetail `json:"message,omitempty"` // message
+	Path    string         `json:"path,omitempty"`    // media: the downloaded file
+	Error   string         `json:"error,omitempty"`
+}
+
+// messageDetail is one message with what it carries (message REF): its
+// media, described, and the small picture the service sent along. The
+// media itself is downloaded only by media REF.
+type messageDetail struct {
+	messageOut
+	Chat    string  `json:"chat"`
+	Where   string  `json:"where,omitempty"` // the conversation's name
+	Mime    string  `json:"mime,omitempty"`
+	Name    string  `json:"name,omitempty"`
+	Size    int64   `json:"size,omitempty"`
+	Seconds float64 `json:"seconds,omitempty"`
+	Width   int     `json:"width,omitempty"`
+	Height  int     `json:"height,omitempty"`
+	Thumb   []byte  `json:"thumb,omitempty"` // a small JPEG
+	Local   string  `json:"local,omitempty"` // the file, when it is downloaded already
 }
 
 type threadOut struct {
@@ -104,6 +124,14 @@ func serveConn(h *Hub, conn net.Conn) {
 	var req request
 	if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&req); err != nil {
 		return
+	}
+	if req.Cmd == "media" {
+		// media is downloaded only when the person asks (a click in susu's
+		// window or here), never by an assistant
+		if pid := peerPID(conn); pid <= 0 || approve.FromAgent(pid) {
+			_ = json.NewEncoder(conn).Encode(response{Error: errAgentMedia.Error()})
+			return
+		}
 	}
 	if req.Cmd == "send" {
 		// a send for a Claude Code agent (susu's, or any) needs Kousha's
@@ -239,8 +267,68 @@ func answer(h *Hub, req request) response {
 		to := describe(t)
 		to.Messages = []messageOut{messageOf(m)}
 		return response{Threads: []threadOut{to}}
+	case "message", "media":
+		t, m, err := findMessage(h, threads, req.Ref)
+		if err != nil {
+			return response{Error: err.Error()}
+		}
+		if req.Cmd == "message" {
+			return response{Message: detailOf(t, m)}
+		}
+		if m.Media == nil {
+			return response{Error: "that message carries no media"}
+		}
+		if m.Media.Local != "" {
+			if _, err := os.Stat(m.Media.Local); err == nil {
+				return response{Path: m.Media.Local}
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		path, err := h.Download(ctx, m)
+		if err != nil {
+			return response{Error: err.Error()}
+		}
+		return response{Path: path}
 	}
 	return response{Error: "unknown request " + req.Cmd}
+}
+
+var errAgentMedia = errors.New("media is downloaded only when Kousha asks, never by an assistant")
+
+// findMessage finds a message by "service:id" in the conversations given
+// (hidden and ignored ones are not among them for an assistant).
+func findMessage(h *Hub, threads []people.Thread, ref string) (people.Thread, core.Message, error) {
+	svc, id, ok := strings.Cut(ref, ":")
+	if !ok || svc == "" || id == "" {
+		return people.Thread{}, core.Message{}, fmt.Errorf("a message is service:id, not %q", ref)
+	}
+	for _, t := range threads {
+		for _, ch := range t.Chats {
+			if !strings.EqualFold(string(ch.Service), svc) {
+				continue
+			}
+			c := h.connFor(ch.Service, ch.ID)
+			if c == nil {
+				continue
+			}
+			for _, m := range c.Messages(ch.ID) {
+				if m.ID == id {
+					return t, m, nil
+				}
+			}
+		}
+	}
+	return people.Thread{}, core.Message{}, fmt.Errorf("no message %s", ref)
+}
+
+func detailOf(t people.Thread, m core.Message) *messageDetail {
+	d := &messageDetail{messageOut: messageOf(m), Chat: string(m.Service) + ":" + m.ChatID, Where: t.Title}
+	if md := m.Media; md != nil {
+		d.Mime, d.Name, d.Size, d.Seconds = md.Mime, md.Name, md.Size, md.Duration.Seconds()
+		d.Width, d.Height, d.Thumb, d.Local = md.Width, md.Height, md.Thumb, md.Local
+	}
+	return d
 }
 
 func describe(t people.Thread) threadOut {

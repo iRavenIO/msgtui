@@ -288,3 +288,37 @@ func TestHiddenAndIgnored(t *testing.T) {
 		t.Fatal("Sara should be back")
 	}
 }
+
+func TestOneMessageAndItsMedia(t *testing.T) {
+	m, _ := world(t)
+	r := answer(m.hub, request{Cmd: "message", Ref: "whatsapp:m4"})
+	d := r.Message
+	if r.Error != "" || d == nil || d.Kind != "voice" || d.Mime != "audio/ogg" || d.Seconds != 12 || d.Where != "Sara Ahmadi" || d.From != "Sara Ahmadi" {
+		t.Fatalf("message %+v %+v", r, d)
+	}
+	if r := answer(m.hub, request{Cmd: "media", Ref: "whatsapp:m4"}); r.Error != "" || r.Path == "" {
+		t.Fatalf("media %+v", r)
+	}
+	if r := answer(m.hub, request{Cmd: "media", Ref: "whatsapp:m1"}); r.Error == "" {
+		t.Error("a text message has no media")
+	}
+	for _, ref := range []string{"whatsapp:nope", "m4", "telegram:m4"} {
+		if r := answer(m.hub, request{Cmd: "message", Ref: ref}); r.Error == "" {
+			t.Errorf("%q is no message", ref)
+		}
+	}
+	// a hidden conversation's message is not there for an assistant
+	os.Remove(listsPath())
+	defer os.Remove(listsPath())
+	keys(m, "H")
+	threads := []people.Thread{}
+	for _, th := range m.hub.Threads() {
+		if !private(th.Key) {
+			threads = append(threads, th)
+		}
+	}
+	if _, _, err := findMessage(m.hub, threads, "whatsapp:m4"); err == nil {
+		t.Error("hidden: not found")
+	}
+	keys(m, "H")
+}
