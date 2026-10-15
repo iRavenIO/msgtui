@@ -47,7 +47,9 @@ func chatKind(c core.Chat) string {
 }
 
 // incomingEvent makes the event of a new message, or says there is none:
-// a hidden or ignored conversation is never told.
+// a hidden or ignored conversation is never told. Direct messages are
+// always told; once there are Favourites, a group or channel is told only
+// when it is one of them (it stays stored and readable in the window).
 func incomingEvent(threads []people.Thread, favs map[string]bool, m core.Message, now time.Time) (messageEvent, bool) {
 	var thread *people.Thread
 	var chat core.Chat
@@ -77,6 +79,9 @@ func incomingEvent(threads []people.Thread, favs map[string]bool, m core.Message
 	kind, fav := chatPerson, false
 	if thread != nil {
 		kind, fav = chatKind(chat), favs[thread.Key]
+		if kind != chatPerson && len(favs) > 0 && !fav {
+			return messageEvent{}, false // with a Favourites list, only followed groups and channels are told
+		}
 		if thread.Group() || kind == chatChannel {
 			where, personal = " in "+thread.Title, false
 		} else if known = strings.HasPrefix(thread.Person.ID, "card:"); known {

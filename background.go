@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -179,16 +180,36 @@ func notifyName(cfg Config) string {
 // tellIncoming hands a new message to the notify setting.
 func tellIncoming(h *Hub, m core.Message) {
 	setting := h.cfg.Notify
-	if !notify.On(setting) {
+	if !notify.On(setting) && !h.cfg.Desktop {
 		return
 	}
 	ev, ok := incomingEvent(h.Threads(), loadFavs(), m, time.Now())
 	if !ok {
 		return
 	}
+	if h.cfg.Desktop {
+		go func() {
+			if err := desktopNotify(ev); err != nil {
+				fmt.Fprintln(os.Stderr, "msgtui:", err)
+			}
+		}()
+	}
 	go func() {
 		if err := sendEvents(context.Background(), setting, ev); err != nil {
 			fmt.Fprintln(os.Stderr, "msgtui:", err)
 		}
 	}()
+}
+
+// desktopNotify shows a message as a desktop notification, for the same
+// messages incomingEvent lets through (the arguments go to notify-send
+// directly, never through a shell).
+var desktopNotify = func(ev messageEvent) error {
+	path, err := exec.LookPath("notify-send")
+	if err != nil {
+		return errors.New("desktop notifications need notify-send")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, path, "--app-name=msgtui", "--", ev.Short, ev.Detail).Run()
 }

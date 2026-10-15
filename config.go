@@ -19,6 +19,9 @@ type Config struct {
 	Country string // the calling code for numbers written without one
 	Enter   string // "send" (enter sends, alt-enter a new line) or "newline"
 	Signal  string // the linked Signal number (msgtui login signal)
+	// Desktop also shows a desktop notification (notify-send) for the same
+	// messages that are told to the notify setting; off by default
+	Desktop bool
 	// Avatars fetches and shows profile pictures (on by default)
 	Avatars bool
 	// Pictures shows photo previews by itself; off (the default), only
@@ -28,6 +31,7 @@ type Config struct {
 
 var configKeys = map[string]string{
 	"notify":   "what new messages are told to: off, susu, or a command",
+	"desktop":  "on: also show a desktop notification (notify-send) for the messages notify tells; off (default)",
 	"country":  "the calling code for local numbers in the contacts (31 for the Netherlands)",
 	"signal":   "the linked Signal number (msgtui login signal sets it)",
 	"avatars":  "on (default): fetch and show profile pictures; off: monograms only",
@@ -80,7 +84,7 @@ func (c *Config) set(key, val string) error {
 		c.Country = v
 	case "signal":
 		c.Signal = val
-	case "avatars", "pictures":
+	case "avatars", "pictures", "desktop":
 		var on bool
 		switch strings.ToLower(val) {
 		case "on", "yes", "true", "1":
@@ -89,9 +93,12 @@ func (c *Config) set(key, val string) error {
 		default:
 			return fmt.Errorf("%s is on or off, not %q", key, val)
 		}
-		if key == "avatars" {
+		switch key {
+		case "avatars":
 			c.Avatars = on
-		} else {
+		case "desktop":
+			c.Desktop = on
+		default:
 			c.Pictures = on
 		}
 	default:

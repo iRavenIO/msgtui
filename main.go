@@ -27,9 +27,11 @@ const usage = `msgtui: Messages in the terminal, for WhatsApp, Telegram, Slack a
   msgtui chats [QUERY] [--json]   conversations, newest first
   msgtui read NAME [N] [--json]   the newest N messages (20) of a conversation
   msgtui send NAME TEXT [--via whatsapp] [--file PATH]
+  msgtui ignore NAME              put a conversation on the ignore list (never told to susu)
+  msgtui unignore NAME            take it off again
   msgtui message SERVICE:ID [--json]   one message (as its notify event names it) and what it carries
   msgtui media SERVICE:ID         download that message's media; prints the file (never for an assistant)
-  msgtui config [KEY [VALUE]]     notify (off, susu, a command), country (31)
+  msgtui config [KEY [VALUE]]     notify (off, susu, a command), desktop (on, off), country (31)
 
 A conversation is a person (with every service they are on) or a group;
 NAME is its name, or a part of one. Hidden and ignored conversations are
@@ -63,7 +65,7 @@ func dispatch(cmd string, args []string, out io.Writer) error {
 		return loginCmd(args)
 	case "config":
 		return configCmd(out, args)
-	case "unread", "chats", "read", "send":
+	case "unread", "chats", "read", "send", "ignore", "unignore":
 		return remoteCmd(out, cmd, args)
 	case "message", "media":
 		return messageCmd(out, cmd, args)
@@ -79,6 +81,7 @@ func configCmd(out io.Writer, args []string) error {
 		}
 		fmt.Fprintln(out, "Settings in", configPath()+":")
 		fmt.Fprintf(out, "  %-8s %-10s %s\n", "notify", notifyName(cfg), configKeys["notify"])
+		fmt.Fprintf(out, "  %-8s %-10s %s\n", "desktop", onOff(cfg.Desktop), configKeys["desktop"])
 		fmt.Fprintf(out, "  %-8s %-10s %s\n", "country", cfg.Country, configKeys["country"])
 		fmt.Fprintf(out, "  %-8s %-10s %s\n", "avatars", onOff(cfg.Avatars), configKeys["avatars"])
 		fmt.Fprintf(out, "  %-8s %-10s %s\n", "pictures", onOff(cfg.Pictures), configKeys["pictures"])
@@ -108,6 +111,11 @@ func remoteCmd(out io.Writer, cmd string, args []string) error {
 	switch cmd {
 	case "chats":
 		req.Query = strings.Join(rest, " ")
+	case "ignore", "unignore":
+		if len(rest) == 0 {
+			return fmt.Errorf("msgtui %s NAME", cmd)
+		}
+		req.Chat = strings.Join(rest, " ")
 	case "read":
 		if len(rest) == 0 {
 			return errors.New("msgtui read NAME [N]")
@@ -140,6 +148,10 @@ func remoteCmd(out io.Writer, cmd string, args []string) error {
 			resp.Threads = []threadOut{}
 		}
 		return enc.Encode(resp.Threads)
+	}
+	if (cmd == "ignore" || cmd == "unignore") && len(resp.Threads) == 1 {
+		fmt.Fprintf(out, "%s: %s\n", resp.Threads[0].Name, map[string]string{"ignore": "ignored", "unignore": "back in its tab"}[cmd])
+		return nil
 	}
 	if len(resp.Threads) == 0 {
 		fmt.Fprintln(out, map[string]string{"unread": "No unread messages.", "chats": "No conversations."}[cmd])

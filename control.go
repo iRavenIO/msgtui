@@ -182,6 +182,8 @@ func answer(h *Hub, req request) response {
 		}
 	}
 	switch req.Cmd {
+	case "ignore", "unignore":
+		return setIgnored(h, req.Chat, req.Cmd == "ignore")
 	case "unread":
 		var out []threadOut
 		for _, t := range threads {
@@ -352,6 +354,26 @@ func messageOf(m core.Message) messageOut {
 	}
 	return messageOut{ID: m.ID, Service: string(m.Service), From: from, FromMe: m.FromMe, Time: m.Time,
 		Kind: string(m.Kind), Text: m.Text, Media: mediaLabel(m), Unread: m.Unread}
+}
+
+// setIgnored puts a conversation on the ignore list, or takes it off
+// (the list the window's key edits; the file is shared with it).
+func setIgnored(h *Hub, ref string, on bool) response {
+	t, err := findThread(h.Threads(), ref)
+	if err != nil {
+		return response{Error: err.Error()}
+	}
+	hidden, ignored := loadLists()
+	i := copySet(ignored)
+	if on {
+		i[t.Key] = true
+	} else {
+		delete(i, t.Key)
+	}
+	if err := saveLists(copySet(hidden), i); err != nil {
+		return response{Error: err.Error()}
+	}
+	return response{Threads: []threadOut{describe(t)}}
 }
 
 // findThread: by key, exact name, or the one name that contains it.

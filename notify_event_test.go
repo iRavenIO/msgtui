@@ -57,16 +57,16 @@ func TestIncomingEventKindAndFavourite(t *testing.T) {
 	}{
 		{"person", "telegram", "u1", true, chatPerson, false, true},
 		{"favourite group", "telegram", "c2", true, chatGroup, true, false},
-		{"other group (a supergroup)", "telegram", "ch3", true, chatGroup, false, false},
+		{"other group (a supergroup)", "telegram", "ch3", false, "", false, false},
 		{"favourite channel", "telegram", "ch4", true, chatChannel, true, false},
-		{"whatsapp newsletter", "whatsapp", "120@newsletter", true, chatChannel, false, false},
+		{"whatsapp newsletter", "whatsapp", "120@newsletter", false, "", false, false},
 		{"whatsapp person", "whatsapp", "31600@s.whatsapp.net", true, chatPerson, false, true},
 		{"whatsapp favourite group", "whatsapp", "123-456@g.us", true, chatGroup, true, false},
 		{"whatsapp favourite newsletter", "whatsapp", "121@newsletter", true, chatChannel, true, false},
 		{"slack dm", "slack", "D1", true, chatPerson, false, true},
-		{"slack group dm", "slack", "G1", true, chatGroup, false, false},
+		{"slack group dm", "slack", "G1", false, "", false, false},
 		{"slack favourite channel", "slack", "C1", true, chatChannel, true, false},
-		{"signal group", "signal", "group:abc", true, chatGroup, false, false},
+		{"signal group", "signal", "group:abc", false, "", false, false},
 		{"signal favourite person", "signal", "+31611", true, chatPerson, true, true},
 		{"hidden", "telegram", "c5", false, "", false, false},
 		{"ignored", "telegram", "c6", false, "", false, false},
@@ -168,11 +168,8 @@ func TestTellIncomingHiddenNeverSent(t *testing.T) {
 	tellIncoming(h, core.Message{Service: core.Telegram, ChatID: "c7", ID: "y", Text: "hello"})
 	select {
 	case ev := <-sent:
-		if ev.ChatKind != chatGroup || ev.Favourite {
-			t.Fatalf("%+v", ev)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("an open group was not told")
+		t.Fatalf("a group that is not a favourite was told: %+v", ev)
+	case <-time.After(200 * time.Millisecond):
 	}
 	h.conns[0].(*fake).chats = append(h.conns[0].(*fake).chats, core.Chat{Service: core.Telegram, ID: "c9", Name: "Fav", Group: true, Last: now})
 	tellIncoming(h, core.Message{Service: core.Telegram, ChatID: "c9", ID: "w", Text: "hello"})
@@ -183,5 +180,87 @@ func TestTellIncomingHiddenNeverSent(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("a favourite group was not told")
+	}
+}
+
+// With no Favourites list yet, groups and channels are told as before.
+func TestIncomingEventNoFavouritesTellsGroups(t *testing.T) {
+	os.Remove(listsPath())
+	threads := eventWorld()
+	for _, c := range []struct{ svc, chat string }{{"telegram", "ch3"}, {"whatsapp", "120@newsletter"}, {"slack", "G1"}} {
+		m := core.Message{Service: core.Service(c.svc), ChatID: c.chat, ID: "m1", From: core.Handle{Name: "Ali"}, Kind: core.Text, Text: "hi"}
+		if _, ok := incomingEvent(threads, map[string]bool{}, m, now); !ok {
+			t.Fatalf("%s %s was not told", c.svc, c.chat)
+		}
+	}
+}
+
+// ignore / unignore edit the list the window uses, by name, and a message
+// from an ignored conversation is then never told.
+func TestIgnoreAndUnignore(t *testing.T) {
+	os.Remove(listsPath())
+	defer os.Remove(listsPath())
+	tg := &fake{svc: core.Telegram, msgs: map[string][]core.Message{},
+		chats: []core.Chat{{Service: core.Telegram, ID: "c2", Name: "Family", Group: true, Last: now}}}
+	h := &Hub{conns: []core.Connector{tg}, book: &people.Book{}}
+	if r := answer(h, request{Cmd: "ignore", Chat: "family"}); r.Error != "" {
+		t.Fatal(r.Error)
+	}
+	if !private("group:telegram:c2") {
+		t.Fatal("not ignored")
+	}
+	m := core.Message{Service: core.Telegram, ChatID: "c2", ID: "m1", Text: "hi"}
+	if _, ok := incomingEvent(h.Threads(), map[string]bool{}, m, now); ok {
+		t.Fatal("an ignored conversation was told")
+	}
+	if r := answer(h, request{Cmd: "unignore", Chat: "Family"}); r.Error != "" {
+		t.Fatal(r.Error)
+	}
+	if private("group:telegram:c2") {
+		t.Fatal("still ignored")
+	}
+	if r := answer(h, request{Cmd: "ignore", Chat: "nobody"}); r.Error == "" {
+		t.Fatal("no error for an unknown name")
+	}
+}
+
+// desktop = on shows the same messages as a desktop notification, with no
+// notify setting needed; off (the default) shows none.
+func TestTellIncomingDesktop(t *testing.T) {
+	os.Remove(listsPath())
+	defer os.Remove(listsPath())
+	tg := &fake{svc: core.Telegram, msgs: map[string][]core.Message{},
+		chats: []core.Chat{{Service: core.Telegram, ID: "u1", Name: "Sara", With: core.Handle{Service: core.Telegram, ID: "u1", Name: "Sara"}, Last: now}}}
+	old := desktopNotify
+	defer func() { desktopNotify = old }()
+	shown := make(chan messageEvent, 1)
+	desktopNotify = func(ev messageEvent) error { shown <- ev; return nil }
+	h := &Hub{cfg: Config{}, conns: []core.Connector{tg}, book: &people.Book{}}
+	msg := core.Message{Service: core.Telegram, ChatID: "u1", ID: "x", Text: "hello"}
+	tellIncoming(h, msg)
+	select {
+	case ev := <-shown:
+		t.Fatalf("shown with desktop off: %+v", ev)
+	case <-time.After(200 * time.Millisecond):
+	}
+	h.cfg.Desktop = true
+	tellIncoming(h, msg)
+	select {
+	case ev := <-shown:
+		if ev.ChatKind != chatPerson {
+			t.Fatalf("%+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("not shown with desktop on")
+	}
+}
+
+func TestConfigDesktop(t *testing.T) {
+	var c Config
+	if err := c.set("desktop", "on"); err != nil || !c.Desktop {
+		t.Fatal(err, c)
+	}
+	if err := c.set("desktop", "maybe"); err == nil {
+		t.Fatal("accepted maybe")
 	}
 }
