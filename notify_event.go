@@ -31,6 +31,11 @@ type messageEvent struct {
 	notify.Event
 	ChatKind  string `json:"chat_kind,omitempty"` // person, group, channel
 	Favourite bool   `json:"favourite,omitempty"` // in the Favourites tab
+	// Who it is from, as the service knows them, so a receiver can key a
+	// sender by ids and not by display names.
+	ChatID   string `json:"chat_id,omitempty"`   // the conversation's id on its service
+	Chat     string `json:"chat,omitempty"`      // the conversation's title
+	SenderID string `json:"sender_id,omitempty"` // the person's id on the service, when it has one
 }
 
 // chatKind is the conversation's kind from the service's own type: a
@@ -76,12 +81,14 @@ func incomingEvent(threads []people.Thread, favs map[string]bool, m core.Message
 	}
 	who := firstOf(m.From.Name, m.From.Phone, "someone")
 	where, personal, known := "", true, false
+	title := chat.Name
 	kind, fav := chatPerson, false
 	if thread != nil {
 		kind, fav = chatKind(chat), favs[thread.Key]
 		if kind != chatPerson && len(favs) > 0 && !fav {
 			return messageEvent{}, false // with a Favourites list, only followed groups and channels are told
 		}
+		title = firstOf(chat.Name, thread.Title)
 		if thread.Group() || kind == chatChannel {
 			where, personal = " in "+thread.Title, false
 		} else if known = strings.HasPrefix(thread.Person.ID, "card:"); known {
@@ -96,7 +103,7 @@ func incomingEvent(threads []people.Thread, favs map[string]bool, m core.Message
 		Title: m.Service.Name() + " message from " + who + where + ".",
 		Short: who + where, Detail: who + where + ": " + text, Sender: who, Known: known, Personal: personal,
 		Account: m.Service.Name(), At: now, Expires: now.Add(6 * time.Hour)},
-		ChatKind: kind, Favourite: fav}, true
+		ChatKind: kind, Favourite: fav, ChatID: m.ChatID, Chat: title, SenderID: m.From.ID}, true
 }
 
 // sendEvents hands message events to the notify setting, the way
