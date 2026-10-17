@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -143,15 +144,31 @@ func serveConn(h *Hub, conn net.Conn) {
 			if text == "" {
 				text = req.Path
 			}
-			if !approve.Take(req.Chat, text, false) {
+			if !approve.Take(req.Chat, text) {
 				_ = json.NewEncoder(conn).Encode(response{Error: "not sent: Kousha has not said yes to this text for " + req.Chat +
 					` (susu askme --yesno "Send to NAME on SERVICE: TEXT?")`})
 				return
 			}
 		}
 	}
+	if (req.Cmd == "ignore" || req.Cmd == "unignore") && req.Chat != "" {
+		// what is ignored is never given to susu: an agent changes that
+		// list only with Kousha's yes to that chat
+		if pid := peerPID(conn); pid <= 0 || approve.FromAgent(pid) {
+			act := ignoreAction(req)
+			if !approve.TakeAction(act) {
+				_ = json.NewEncoder(conn).Encode(response{Error: fmt.Sprintf("not done: Kousha has not said yes to this (susu askme --yesno %q)", act.Question())})
+				return
+			}
+		}
+	}
 	resp := answer(h, req)
 	_ = json.NewEncoder(conn).Encode(resp)
+}
+
+// ignoreAction is the change Kousha is asked to say yes to.
+func ignoreAction(req request) approve.Action {
+	return approve.IgnoreAction(req.Cmd, req.Chat, req.Via)
 }
 
 // peerPID is the process on the other end of the socket (0 when unknown).
@@ -183,7 +200,9 @@ func answer(h *Hub, req request) response {
 	}
 	switch req.Cmd {
 	case "ignore", "unignore":
-		return setIgnored(h, req.Chat, req.Cmd == "ignore")
+		return setIgnored(h, req.Chat, req.Via, req.Cmd == "ignore")
+	case "ignorelist":
+		return ignoredList(h)
 	case "unread":
 		var out []threadOut
 		for _, t := range threads {
@@ -358,8 +377,25 @@ func messageOf(m core.Message) messageOut {
 
 // setIgnored puts a conversation on the ignore list, or takes it off
 // (the list the window's key edits; the file is shared with it).
-func setIgnored(h *Hub, ref string, on bool) response {
-	t, err := findThread(h.Threads(), ref)
+// service, when given, narrows the choice to conversations on that service.
+func setIgnored(h *Hub, ref, service string, on bool) response {
+	threads := h.Threads()
+	if service != "" {
+		var onSvc []people.Thread
+		for _, t := range threads {
+			for _, s := range t.Services() {
+				if strings.EqualFold(string(s), service) {
+					onSvc = append(onSvc, t)
+					break
+				}
+			}
+		}
+		if len(onSvc) == 0 {
+			return response{Error: "no conversation on " + service}
+		}
+		threads = onSvc
+	}
+	t, err := findThread(threads, ref)
 	if err != nil {
 		return response{Error: err.Error()}
 	}
@@ -376,15 +412,35 @@ func setIgnored(h *Hub, ref string, on bool) response {
 	return response{Threads: []threadOut{describe(t)}}
 }
 
+// ignoredList is the ignore list by name, as the window's ignored tab
+// shows it; a key whose conversation is not loaded shows as its key.
+func ignoredList(h *Hub) response {
+	_, ignored := loadLists()
+	byKey := map[string]people.Thread{}
+	for _, t := range h.Threads() {
+		byKey[t.Key] = t
+	}
+	out := []threadOut{}
+	for k := range ignored {
+		if t, ok := byKey[k]; ok {
+			out = append(out, describe(t))
+		} else {
+			out = append(out, threadOut{Key: k, Name: k, Services: []string{}})
+		}
+	}
+	sort.Slice(out, func(a, b int) bool { return strings.ToLower(out[a].Name) < strings.ToLower(out[b].Name) })
+	return response{Threads: out}
+}
+
 // findThread: by key, exact name, or the one name that contains it.
 func findThread(threads []people.Thread, ref string) (people.Thread, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		return people.Thread{}, errors.New("which conversation? a name (msgtui chats lists them)")
 	}
-	var partial []people.Thread
+	var exact, partial []people.Thread
 	for _, t := range threads {
-		if t.Key == ref || strings.EqualFold(t.Title, ref) {
+		if t.Key == ref {
 			return t, nil
 		}
 		for _, c := range t.Chats {
@@ -392,25 +448,34 @@ func findThread(threads []people.Thread, ref string) (people.Thread, error) {
 				return t, nil
 			}
 		}
-		if strings.Contains(strings.ToLower(t.Title), strings.ToLower(ref)) {
+		if strings.EqualFold(t.Title, ref) {
+			exact = append(exact, t)
+		} else if strings.Contains(strings.ToLower(t.Title), strings.ToLower(ref)) {
 			partial = append(partial, t)
 		}
 	}
-	switch len(partial) {
+	if len(exact) == 0 {
+		exact = partial
+	}
+	switch len(exact) {
 	case 1:
-		return partial[0], nil
+		return exact[0], nil
 	case 0:
 		return people.Thread{}, fmt.Errorf("no conversation %q", ref)
 	}
 	var names []string
-	for i, t := range partial {
+	for i, t := range exact {
 		if i == 5 {
 			names = append(names, "...")
 			break
 		}
-		names = append(names, t.Title)
+		var svc []string
+		for _, s := range t.Services() {
+			svc = append(svc, string(s))
+		}
+		names = append(names, t.Title+" ("+strings.Join(svc, ",")+")")
 	}
-	return people.Thread{}, fmt.Errorf("%q could be %s; say which", ref, strings.Join(names, ", "))
+	return people.Thread{}, fmt.Errorf("%q could be %s; say which (--service SERVICE, or the exact name)", ref, strings.Join(names, ", "))
 }
 
 // ask sends a request to the running msgtui; without one, reading uses
