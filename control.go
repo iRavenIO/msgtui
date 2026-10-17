@@ -127,6 +127,13 @@ func serveConn(h *Hub, conn net.Conn) {
 	if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&req); err != nil {
 		return
 	}
+	if req.All {
+		// hidden and ignored chats are the person's: never for an assistant
+		if pid := peerPID(conn); pid <= 0 || approve.FromAgent(pid) {
+			_ = json.NewEncoder(conn).Encode(response{Error: "hidden and ignored chats are not shown to an assistant"})
+			return
+		}
+	}
 	if req.Cmd == "media" {
 		// media is downloaded only when the person asks (a click in susu's
 		// window or here), never by an assistant
@@ -144,8 +151,13 @@ func serveConn(h *Hub, conn net.Conn) {
 			if text == "" {
 				text = req.Path
 			}
-			if !approve.Take(req.Chat, text) {
-				_ = json.NewEncoder(conn).Encode(response{Error: "not sent: Kousha has not said yes to this text for " + req.Chat +
+			if strings.TrimSpace(req.Via) == "" {
+				// a yes is for one service: an assistant names it
+				_ = json.NewEncoder(conn).Encode(response{Error: "not sent: an assistant names the service (--via whatsapp|telegram|signal|slack)"})
+				return
+			}
+			if !approve.TakeOn(req.Chat, req.Via, text) {
+				_ = json.NewEncoder(conn).Encode(response{Error: "not sent: Kousha has not said yes to this text for " + req.Chat + " on " + req.Via +
 					` (susu askme --yesno "Send to NAME on SERVICE: TEXT?")`})
 				return
 			}

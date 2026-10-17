@@ -162,6 +162,8 @@ github.com/zalando/go-keyring v0.2.8 h1:6sD/Ucpl7jNq10rM2pgqTs0sZ9V3qMrqfIIy5YPc
 github.com/zalando/go-keyring v0.2.8/go.mod h1:tsMo+VpRq5NGyKfxoBVjCuMrG47yj8cmakZDO5QGii0=
 gitlab.com/koushamad/tuikit v0.0.0-20261017121725-09efb9383edb h1:fWNXbuMfJBVgP+AbmKYDeF4cfKOas/f5ysLk2qPfZ40=
 gitlab.com/koushamad/tuikit v0.0.0-20261017121725-09efb9383edb/go.mod h1:33f6zB/zZ/30Xl+T00WpFBEv86xlogdJUR9vry0MPdw=
+gitlab.com/koushamad/tuikit v0.0.0-20261017210325-9f0e7ab24cc9 h1:zNIX1KVK7OqGBcLpVsOLUIfURuI3w22cbOYrBssB/8k=
+gitlab.com/koushamad/tuikit v0.0.0-20261017210325-9f0e7ab24cc9/go.mod h1:33f6zB/zZ/30Xl+T00WpFBEv86xlogdJUR9vry0MPdw=
 go.mau.fi/libsignal v0.2.2 h1:QV+XdzQkm3x3aSG7FcqfGSZuFXz83pRZPBFaPygHbOU=
 go.mau.fi/libsignal v0.2.2/go.mod h1:CRlIQg2J8uYTfDFvNoO8/KcZjs5cey0vbc6oj/bssY0=
 go.mau.fi/util v0.9.12-0.20260717235539-f9ffa7eca58d h1:bUGRidYrauEwLoBvGLLPPQ0lgQUecT0z/ND+vHz07jM=

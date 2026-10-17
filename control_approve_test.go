@@ -59,3 +59,32 @@ func TestIgnoreNeedsKoushasYes(t *testing.T) {
 		t.Fatal("his yes covers it")
 	}
 }
+
+// An assistant's send names its service, and the yes must be for that
+// service; hidden and ignored chats are never listed for it.
+func TestAssistantSendNamesItsService(t *testing.T) {
+	t.Setenv("SUSU_HOME", t.TempDir())
+	ask := func(req request) response {
+		a, b := net.Pipe() // no peer credentials: an agent
+		defer a.Close()
+		go serveConn(nil, b)
+		_ = a.SetDeadline(time.Now().Add(2 * time.Second))
+		json.NewEncoder(a).Encode(req)
+		var resp response
+		json.NewDecoder(a).Decode(&resp)
+		return resp
+	}
+	approve.Add("Send to Sara on WhatsApp: hi?")
+	if r := ask(request{Cmd: "send", Chat: "Sara", Text: "hi"}); !strings.Contains(r.Error, "names the service") {
+		t.Fatalf("no service named: %+v", r)
+	}
+	if r := ask(request{Cmd: "send", Chat: "Sara", Via: "telegram", Text: "hi"}); !strings.Contains(r.Error, "not sent") {
+		t.Fatalf("a WhatsApp yes on Telegram: %+v", r)
+	}
+	if !approve.HasOn("Sara", "whatsapp", "hi") {
+		t.Fatal("the WhatsApp yes is still there")
+	}
+	if r := ask(request{Cmd: "chats", All: true}); !strings.Contains(r.Error, "not shown to an assistant") {
+		t.Fatalf("--all for an assistant: %+v", r)
+	}
+}

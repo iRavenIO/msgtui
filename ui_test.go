@@ -13,6 +13,7 @@ import (
 
 	"gitlab.com/koushamad/msgtui/core"
 	"gitlab.com/koushamad/msgtui/people"
+	"gitlab.com/koushamad/tuikit/approve"
 )
 
 func TestMain(m *testing.M) {
@@ -21,6 +22,9 @@ func TestMain(m *testing.M) {
 	os.Setenv("XDG_DATA_HOME", dir+"/data")
 	os.Setenv("XDG_CONFIG_HOME", dir+"/config")
 	os.Setenv("XDG_RUNTIME_DIR", dir+"/run")
+	// Claude Code runs the tests: as an agent the approvals would be read
+	// from the real home; the tests keep them in their own folder
+	approve.CallerIsAgent = func(int) bool { return false }
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
