@@ -27,8 +27,10 @@ const usage = `msgtui: Messages in the terminal, for WhatsApp, Telegram, Slack a
   msgtui chats [QUERY] [--json]   conversations, newest first
   msgtui read NAME [N] [--json]   the newest N messages (20) of a conversation
   msgtui send NAME TEXT [--via whatsapp] [--file PATH]
-  msgtui ignore NAME              put a conversation on the ignore list (never told to susu)
-  msgtui unignore NAME            take it off again
+  msgtui ignore list [--json]     the ignored conversations (never told to susu)
+  msgtui ignore add NAME [--service whatsapp]      put a conversation on the ignore list
+  msgtui ignore remove NAME [--service whatsapp]   take it off again
+                                  (msgtui ignore NAME and msgtui unignore NAME still work)
   msgtui message SERVICE:ID [--json]   one message (as its notify event names it) and what it carries
   msgtui media SERVICE:ID         download that message's media; prints the file (never for an assistant)
   msgtui config [KEY [VALUE]]     notify (off, susu, a command), desktop (on, off), country (31)
@@ -102,18 +104,33 @@ func remoteCmd(out io.Writer, cmd string, args []string) error {
 	via := fs.String("via", "", "")
 	file := fs.String("file", "", "")
 	all := fs.Bool("all", false, "")
+	service := fs.String("service", "", "")
 	fs.SetOutput(io.Discard)
 	rest, err := cli.ParseArgs(fs, args)
 	if err != nil {
 		return err
 	}
-	req := request{Cmd: cmd, All: *all}
+	req := request{Cmd: cmd, All: *all, Via: *service}
+	listing := false
+	if cmd == "ignore" && len(rest) > 0 {
+		switch rest[0] {
+		case "list":
+			if len(rest) > 1 {
+				return errors.New("msgtui ignore list [--json]")
+			}
+			req.Cmd, listing, rest = "ignorelist", true, nil
+		case "add":
+			cmd, req.Cmd, rest = "ignore", "ignore", rest[1:]
+		case "remove":
+			cmd, req.Cmd, rest = "unignore", "unignore", rest[1:]
+		}
+	}
 	switch cmd {
 	case "chats":
 		req.Query = strings.Join(rest, " ")
 	case "ignore", "unignore":
-		if len(rest) == 0 {
-			return fmt.Errorf("msgtui %s NAME", cmd)
+		if len(rest) == 0 && !listing {
+			return errors.New("msgtui ignore list | add NAME | remove NAME  [--service SERVICE]")
 		}
 		req.Chat = strings.Join(rest, " ")
 	case "read":
@@ -149,12 +166,18 @@ func remoteCmd(out io.Writer, cmd string, args []string) error {
 		}
 		return enc.Encode(resp.Threads)
 	}
-	if (cmd == "ignore" || cmd == "unignore") && len(resp.Threads) == 1 {
+	if listing && len(resp.Threads) > 0 {
+		for _, t := range resp.Threads {
+			fmt.Fprintf(out, "%-40s %s\n", t.Name, strings.Join(t.Services, ","))
+		}
+		return nil
+	}
+	if !listing && (cmd == "ignore" || cmd == "unignore") && len(resp.Threads) == 1 {
 		fmt.Fprintf(out, "%s: %s\n", resp.Threads[0].Name, map[string]string{"ignore": "ignored", "unignore": "back in its tab"}[cmd])
 		return nil
 	}
 	if len(resp.Threads) == 0 {
-		fmt.Fprintln(out, map[string]string{"unread": "No unread messages.", "chats": "No conversations."}[cmd])
+		fmt.Fprintln(out, map[string]string{"unread": "No unread messages.", "chats": "No conversations.", "ignore": "No ignored conversations."}[cmd])
 		return nil
 	}
 	now := time.Now()

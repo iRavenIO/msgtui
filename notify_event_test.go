@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -262,5 +264,89 @@ func TestConfigDesktop(t *testing.T) {
 	}
 	if err := c.set("desktop", "maybe"); err == nil {
 		t.Fatal("accepted maybe")
+	}
+}
+
+// ignore list / add / remove --service: the same list file as the window,
+// names not keys, an ambiguous name refused with its candidates, and an
+// ignored conversation is out of unread and chats for an assistant.
+func TestIgnoreListAddRemove(t *testing.T) {
+	os.Remove(listsPath())
+	defer os.Remove(listsPath())
+	tg := &fake{svc: core.Telegram, msgs: map[string][]core.Message{
+		"c2": {{Service: core.Telegram, ChatID: "c2", ID: "m1", Text: "hi", Unread: true}}},
+		chats: []core.Chat{
+			{Service: core.Telegram, ID: "c2", Name: "Family", Group: true, Unread: 1, Last: now},
+			{Service: core.Telegram, ID: "c3", Name: "Family news", Group: true, Last: now},
+		}}
+	wa := &fake{svc: core.WhatsApp, msgs: map[string][]core.Message{},
+		chats: []core.Chat{{Service: core.WhatsApp, ID: "g1@g.us", Name: "Family", Group: true, Last: now}}}
+	h := &Hub{conns: []core.Connector{tg, wa}, book: &people.Book{}}
+
+	if r := answer(h, request{Cmd: "ignorelist"}); r.Error != "" || len(r.Threads) != 0 {
+		t.Fatalf("empty list: %+v", r)
+	}
+	// "family" is three conversations: refused, nothing written.
+	r := answer(h, request{Cmd: "ignore", Chat: "family"})
+	if r.Error == "" || !strings.Contains(r.Error, "Family") {
+		t.Fatalf("ambiguity not refused with candidates: %+v", r)
+	}
+	if l := answer(h, request{Cmd: "ignorelist"}); len(l.Threads) != 0 {
+		t.Fatal("a refused add wrote the list")
+	}
+	// the service narrows it
+	if r := answer(h, request{Cmd: "ignore", Chat: "family", Via: "telegram"}); r.Error == "" {
+		t.Log("telegram has Family and Family news; exact name wins:", r.Error)
+	}
+	if !private("group:telegram:c2") {
+		t.Fatalf("telegram Family not ignored")
+	}
+	if private("group:whatsapp:g1@g.us") || private("group:telegram:c3") {
+		t.Fatal("too much ignored")
+	}
+	if r := answer(h, request{Cmd: "ignore", Chat: "Family", Via: "signal"}); r.Error == "" {
+		t.Fatal("no error for a service without conversations")
+	}
+	l := answer(h, request{Cmd: "ignorelist"})
+	if len(l.Threads) != 1 || l.Threads[0].Name != "Family" || l.Threads[0].Services[0] != "telegram" {
+		t.Fatalf("list: %+v", l.Threads)
+	}
+	// the list is the window's list
+	if _, ign := loadLists(); !ign["group:telegram:c2"] {
+		t.Fatal("not in the shared list")
+	}
+	// out of unread and chats for an assistant, back with --all
+	if u := answer(h, request{Cmd: "unread"}); len(u.Threads) != 0 {
+		t.Fatalf("unread shows an ignored conversation: %+v", u.Threads)
+	}
+	for _, th := range answer(h, request{Cmd: "chats"}).Threads {
+		if th.Key == "group:telegram:c2" {
+			t.Fatal("chats shows an ignored conversation")
+		}
+	}
+	if r := answer(h, request{Cmd: "read", Chat: "group:telegram:c2"}); r.Error == "" {
+		t.Fatal("read opened an ignored conversation")
+	}
+	// remove, by name and service
+	if r := answer(h, request{Cmd: "unignore", Chat: "Family", Via: "telegram"}); r.Error != "" {
+		t.Fatal(r.Error)
+	}
+	if l := answer(h, request{Cmd: "ignorelist"}); len(l.Threads) != 0 {
+		t.Fatalf("still listed: %+v", l.Threads)
+	}
+	// a key whose conversation is gone is still listed, by key
+	_ = saveLists(map[string]bool{}, map[string]bool{"group:telegram:gone": true})
+	if l := answer(h, request{Cmd: "ignorelist"}); len(l.Threads) != 1 || l.Threads[0].Name != "group:telegram:gone" {
+		t.Fatalf("orphan key: %+v", l.Threads)
+	}
+}
+
+// The CLI words: list, add, remove, and the older forms.
+func TestIgnoreCLIUsage(t *testing.T) {
+	var b bytes.Buffer
+	for _, a := range [][]string{{"ignore", "add"}, {"ignore", "list", "x"}, {"ignore"}} {
+		if err := dispatch(a[0], a[1:], &b); err == nil {
+			t.Fatalf("%v: no usage error", a)
+		}
 	}
 }
