@@ -27,6 +27,9 @@ const usage = `msgtui: Messages in the terminal, for WhatsApp, Telegram, Slack a
   msgtui chats [QUERY] [--json]   conversations, newest first
   msgtui read NAME [N] [--json]   the newest N messages (20) of a conversation
   msgtui send NAME TEXT [--via whatsapp] [--file PATH]
+  msgtui reply SERVICE:ID TEXT [--file PATH]
+                                  answer one message, in its own conversation (the
+                                  conversation and the service come from the message)
   msgtui ignore list [--json]     the ignored conversations (never told to susu)
   msgtui ignore add NAME [--service whatsapp]      put a conversation on the ignore list
   msgtui ignore remove NAME [--service whatsapp]   take it off again
@@ -67,7 +70,7 @@ func dispatch(cmd string, args []string, out io.Writer) error {
 		return loginCmd(args)
 	case "config":
 		return configCmd(out, args)
-	case "unread", "chats", "read", "send", "ignore", "unignore":
+	case "unread", "chats", "read", "send", "reply", "ignore", "unignore":
 		return remoteCmd(out, cmd, args)
 	case "message", "media":
 		return messageCmd(out, cmd, args)
@@ -150,6 +153,10 @@ func remoteCmd(out io.Writer, cmd string, args []string) error {
 		if *file != "" {
 			req.Path = *file
 		}
+	case "reply":
+		if err := fillReplyRequest(&req, rest, *file); err != nil {
+			return err
+		}
 	}
 	resp, err := ask(req)
 	if err != nil {
@@ -195,7 +202,7 @@ func remoteCmd(out io.Writer, cmd string, args []string) error {
 			fmt.Fprintf(out, "  %s %s: %s\n", m.Time.Local().Format("15:04"), m.From, text)
 		}
 	}
-	if cmd == "send" {
+	if cmd == "send" || cmd == "reply" {
 		fmt.Fprintln(out, "Sent.")
 	}
 	return nil
@@ -248,4 +255,20 @@ func onOff(b bool) string {
 		return "on"
 	}
 	return "off"
+}
+
+// fillReplyRequest reads "msgtui reply REF TEXT". REF is a message, as
+// a notify event names it ("whatsapp:ABC123"); the conversation and the
+// service come from that message, so neither is given here and neither
+// can be got wrong.
+func fillReplyRequest(req *request, rest []string, file string) error {
+	if len(rest) < 2 && !(len(rest) == 1 && file != "") {
+		return errors.New("msgtui reply REF TEXT [--file PATH]")
+	}
+	req.Ref = rest[0]
+	req.Text = strings.Join(rest[1:], " ")
+	if file != "" {
+		req.Path = file
+	}
+	return nil
 }

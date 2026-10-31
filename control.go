@@ -142,7 +142,7 @@ func serveConn(h *Hub, conn net.Conn) {
 			return
 		}
 	}
-	if req.Cmd == "send" {
+	if req.Cmd == "send" || req.Cmd == "reply" {
 		// a send for a Claude Code agent (susu's, or any) needs Kousha's
 		// yes for that recipient and that exact text, given in susu's
 		// window; the window and Kousha's own shell send freely
@@ -151,15 +151,28 @@ func serveConn(h *Hub, conn net.Conn) {
 			if text == "" {
 				text = req.Path
 			}
-			if strings.TrimSpace(req.Via) == "" {
-				// a yes is for one service: an assistant names it
-				_ = json.NewEncoder(conn).Encode(response{Error: "not sent: an assistant names the service (--via whatsapp|telegram|signal|slack)"})
-				return
-			}
-			if !approve.TakeOn(req.Chat, req.Via, text) {
-				_ = json.NewEncoder(conn).Encode(response{Error: "not sent: Kousha has not said yes to this text for " + req.Chat + " on " + req.Via +
-					` (susu askme --yesno "Send to NAME on SERVICE: TEXT?")`})
-				return
+			// A reply names one message, and the conversation and the
+			// service come from that message rather than from the
+			// caller. So the yes is sought for the reference: there is
+			// no name for the caller to get wrong, and no service for
+			// it to have to supply.
+			if req.Cmd == "reply" {
+				if !approve.TakeOn(req.Ref, "reply", text) {
+					_ = json.NewEncoder(conn).Encode(response{Error: "not sent: Kousha has not said yes to this reply to " + req.Ref +
+						` (susu askme --yesno "Reply to REF: TEXT?")`})
+					return
+				}
+			} else {
+				if strings.TrimSpace(req.Via) == "" {
+					// a yes is for one service: an assistant names it
+					_ = json.NewEncoder(conn).Encode(response{Error: "not sent: an assistant names the service (--via whatsapp|telegram|signal|slack)"})
+					return
+				}
+				if !approve.TakeOn(req.Chat, req.Via, text) {
+					_ = json.NewEncoder(conn).Encode(response{Error: "not sent: Kousha has not said yes to this text for " + req.Chat + " on " + req.Via +
+						` (susu askme --yesno "Send to NAME on SERVICE: TEXT?")`})
+					return
+				}
 			}
 		}
 	}
@@ -300,6 +313,41 @@ func answer(h *Hub, req request) response {
 		}
 		to := describe(t)
 		to.Messages = []messageOut{messageOf(m)}
+		return response{Threads: []threadOut{to}}
+	case "reply":
+		// Answering one message, named as its notify event named it
+		// ("service:id"). The conversation and the service come from
+		// the message itself, so there is no name to match and nothing
+		// to guess: the reply can only go where the message came from.
+		//
+		// `send` takes a name, and a name is a looser thing — it can
+		// match more than one conversation, and it cannot be derived
+		// from a notification at all. An assistant answering something
+		// it was told about must not have to turn a message into a
+		// name and hope.
+		t, m, err := findMessage(h, threads, req.Ref)
+		if err != nil {
+			return response{Error: err.Error()}
+		}
+		if strings.TrimSpace(req.Text) == "" && req.Path == "" {
+			return response{Error: "nothing to say: msgtui reply REF TEXT"}
+		}
+		chat := core.Chat{Service: m.Service, ID: m.ChatID}
+		out := core.Outgoing{Text: req.Text, Kind: core.Text}
+		if req.Path != "" {
+			out = core.Outgoing{Text: req.Text, Kind: core.Kind(req.Kind), Path: req.Path}
+			if out.Kind == "" {
+				out.Kind = kindOfFile(req.Path)
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		sent, err := h.Send(ctx, chat, out)
+		if err != nil {
+			return response{Error: err.Error()}
+		}
+		to := describe(t)
+		to.Messages = []messageOut{messageOf(sent)}
 		return response{Threads: []threadOut{to}}
 	case "message", "media":
 		t, m, err := findMessage(h, threads, req.Ref)
