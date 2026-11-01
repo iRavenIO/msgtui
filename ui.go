@@ -16,7 +16,6 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"gitlab.com/koushamad/tuikit/clip"
 	"gitlab.com/koushamad/tuikit/cmdline"
 	"gitlab.com/koushamad/tuikit/fsx"
 	"gitlab.com/koushamad/tuikit/ui"
@@ -67,6 +66,10 @@ func runWindow() error {
 	hub.Start(ctx)
 	startControl(hub) // susu and the commands use the window's connections
 	_, err = p.Run()
+	// Closing the window ends the reading it started, however it closed:
+	// a voice must not go on from a window that is gone, and a message
+	// paused here would stay held with nothing to carry it on.
+	m.stopReading()
 	cancel()
 	hub.Close()
 	return err
@@ -110,7 +113,11 @@ type model struct {
 	msgs    []core.Message
 	msgSel  int // the selected message, -1: none (the newest is in view)
 	msgTop  int // scrolled up by this many lines from the bottom
-	via     int // which of the thread's chats a new message goes to
+	convW   int // the conversation's inner width as last drawn
+	tsel    *textSel
+	voice   voice  // reads words aloud, through Susu
+	readID  string // the reading this window started and has not ended
+	via     int    // which of the thread's chats a new message goes to
 	writing bool
 	input   textinput.Model
 	replyTo *core.Message
@@ -328,6 +335,12 @@ type sentMsg struct {
 	note string
 }
 
+// readMsg is the answer to a request to read words aloud.
+type readMsg struct {
+	id  string
+	err error
+}
+
 func newModel(cfg Config, hub *Hub, now func() time.Time, mode ui.ColorMode, dark bool) *model {
 	in := textinput.New()
 	in.Prompt = ""
@@ -335,7 +348,8 @@ func newModel(cfg Config, hub *Hub, now func() time.Time, mode ui.ColorMode, dar
 	in.CharLimit = 8000
 	favs, favsErr := loadFavs()
 	m := &model{cfg: cfg, hub: hub, now: now, mode: mode, theme: newPalette(dark), input: in,
-		msgSel: -1, hits: &[]hit{}, states: map[core.Service]core.State{}, favs: favs.keys, pics: &pictures{}, tab: 1}
+		msgSel: -1, hits: &[]hit{}, states: map[core.Service]core.State{}, favs: favs.keys, pics: &pictures{}, tab: 1,
+		voice: newSusuVoice()}
 	if len(m.favs) > 0 {
 		m.tab = 0
 	}
@@ -417,6 +431,9 @@ func (m *model) loadOpen() {
 			}
 		}
 	}
+	if m.msgSel < 0 {
+		m.clearWords()
+	}
 	if m.via >= len(t.Chats) {
 		m.via = 0
 	}
@@ -429,6 +446,10 @@ func (m *model) openThread() tea.Cmd {
 		return nil
 	}
 	if m.open != t.Key {
+		// Another conversation: what was being read from this one, and
+		// the words selected in it, do not follow.
+		m.stopReading()
+		m.clearWords()
 		m.open, m.msgSel, m.msgTop, m.via, m.replyTo = t.Key, -1, 0, 0, nil
 	}
 	m.loadOpen()
@@ -489,6 +510,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setStatus(msg.note, false)
 		}
 		m.refresh()
+	case readMsg:
+		if msg.err != nil {
+			if m.readID == msg.id {
+				m.readID = "" // it never began: nothing to clean up
+			}
+			m.setStatus("Not read aloud: "+msg.err.Error(), true)
+		} else if m.readID == msg.id {
+			m.setStatus("Reading aloud · space pauses · X stops", false)
+		}
 	case recDoneMsg:
 		return m, m.afterRecording(msg)
 	case recTickMsg:
@@ -675,10 +705,15 @@ func (m *model) convKey(k tea.KeyMsg) tea.Cmd {
 		m.moveMsg(-5)
 	case "G", "end":
 		m.msgSel, m.msgTop = -1, 0
+		m.clearWords()
 	case "h", "left", "esc":
-		if m.msgSel >= 0 {
+		switch {
+		case m.tsel != nil && s == "esc":
+			m.clearWords() // the selected words go first
+		case m.msgSel >= 0:
 			m.msgSel, m.msgTop = -1, 0
-		} else {
+			m.clearWords()
+		default:
 			m.focus = paneList
 		}
 	case "i", "a", "enter":
@@ -698,14 +733,16 @@ func (m *model) convKey(k tea.KeyMsg) tea.Cmd {
 		return m.downloadSelected(false, true)
 	case "S":
 		return m.saveSelected()
-	case "y":
-		if x, ok := m.selectedMsg(); ok && x.Text != "" {
-			if err := clip.Copy(x.Text); err != nil {
-				m.setStatus(err.Error(), true)
-			} else {
-				m.setStatus("Copied", false)
-			}
-		}
+	case "y", "super+c":
+		// The selected words, or the whole message when none are. (Most
+		// terminals never pass Super on; y is the key that works.)
+		m.copyWords()
+	case "R":
+		return m.readAloud()
+	case " ":
+		return m.pauseReading()
+	case "X", "ctrl+x":
+		return m.stopReadingNow()
 	case "+":
 		m.openReactions()
 	case "ctrl+r":
@@ -768,6 +805,9 @@ func (m *model) selectMsg(i int) {
 		return
 	}
 	i = min(max(0, i), len(m.msgs)-1)
+	if i != m.msgSel {
+		m.clearWords() // the selected words belong to the message they were selected in
+	}
 	if i == len(m.msgs)-1 && m.msgSel >= 0 && i >= m.msgSel {
 		m.msgSel = i
 		return
@@ -842,6 +882,7 @@ func (m *model) send(out core.Outgoing) tea.Cmd {
 	}
 	m.replyTo = nil
 	m.msgSel, m.msgTop = -1, 0
+	m.clearWords()
 	hub := m.hub
 	what := "Sent"
 	if out.Kind != core.Text && out.Kind != "" {

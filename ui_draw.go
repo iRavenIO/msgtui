@@ -32,6 +32,9 @@ type hit struct {
 	x, y, w, h int
 	kind       hitKind
 	index      int
+	// For a message's line: which of its words this is (1-based, 0: not
+	// words), and the screen column the words start at.
+	tline, tx int
 }
 
 func (m *model) addHit(h hit) { *m.hits = append(*m.hits, h) }
@@ -345,7 +348,7 @@ func (m *model) hints() string {
 	case m.writing:
 		return "enter send · esc stop writing · ctrl-r voice · ctrl-t service"
 	case m.focus == paneConv:
-		return "jk message · i write · r reply · + react · d o p media · h back · ? keys"
+		return "jk message · i write · r reply · + react · y copy · R read · d o p media · ? keys"
 	}
 	return "jk move · enter open · i write · / search · n unread · : command · ? keys"
 }
@@ -424,7 +427,13 @@ func helpLines() [][2]string {
 		{"i  a  enter", "write"},
 		{"r", "reply to the selected message"},
 		{"+", "react (1-6 choose)"},
-		{"y", "copy its text"},
+		{"y", "copy the selected words, or the whole message when none are selected"},
+		{"R", "read the selected words aloud (Susu's voice), or the whole message"},
+		{"space", "hold the reading where it is, or carry on"},
+		{"X  ctrl-x", "stop reading"},
+		{"", "select words: drag over them with the mouse; shift-click stretches the selection"},
+		{"", "(a terminal may keep shift-click for itself; dragging always works)"},
+		{"esc", "drop the selected words (again: the selected message)"},
 		{"t", "write by another service (when the person has several)"},
 		{"h  esc", "back to the conversations"},
 		{"", ""},
@@ -534,9 +543,23 @@ func (m *model) mouse(msg tea.MouseMsg) tea.Cmd {
 		}
 		return nil
 	case tea.MouseButtonLeft:
+		switch msg.Action {
+		case tea.MouseActionMotion: // the button is held: the selection grows
+			m.dragWords(h, msg)
+			return nil
+		case tea.MouseActionRelease:
+			m.releaseWords()
+			return nil
+		}
 		if msg.Action != tea.MouseActionPress || h == nil {
 			return nil
 		}
+	case tea.MouseButtonNone:
+		// Some terminals report a release with no button.
+		if msg.Action == tea.MouseActionRelease {
+			m.releaseWords()
+		}
+		return nil
 	default:
 		return nil
 	}
@@ -549,7 +572,11 @@ func (m *model) mouse(msg tea.MouseMsg) tea.Cmd {
 		m.focus = paneList
 	case hitMessage:
 		m.focus = paneConv
+		if h.index != m.msgSel {
+			m.clearWords()
+		}
 		m.msgSel = h.index
+		m.pressWords(h, msg)
 	}
 	return nil
 }

@@ -302,6 +302,11 @@ type convLine struct {
 	last    bool // the bubble's last line
 
 	imgRows, imgCols int // a photo's size, on its "img" line
+
+	// tline is 1 + the index of this line among the message's wrapped
+	// words, or 0 when it is not one of them (a label, a quote, a frame).
+	// Only these lines can have words selected on them.
+	tline int
 }
 
 func (m *model) bubbleW(w int) int { return max(20, min(60, w*3/5)) }
@@ -366,8 +371,10 @@ func (m *model) layout(t people.Thread, w int) []convLine {
 				kinds = append(kinds, "media")
 			}
 			if x.Text != "" {
-				for _, l := range ui.Wrap(x.Text, bw-4) {
-					body = append(body, l)
+				// wrapText breaks exactly as ui.Wrap does; it also knows
+				// which breaks were the message's own, for copying.
+				for _, l := range wrapText(x.Text, bw-4) {
+					body = append(body, l.text)
 					kinds = append(kinds, "text")
 				}
 			}
@@ -414,9 +421,15 @@ func (m *model) layout(t people.Thread, w int) []convLine {
 			}
 		}
 		out = append(out, convLine{x: xpos, w: bwide, style: "captop", msg: i, mine: x.FromMe, service: x.Service})
+		nwords := 0
 		for j, l := range body {
+			tl := 0
+			if kinds[j] == "text" {
+				nwords++
+				tl = nwords
+			}
 			out = append(out, convLine{text: l, x: xpos, w: bwide, style: kinds[j], msg: i, mine: x.FromMe,
-				service: x.Service, first: j == 0, last: j == len(body)-1})
+				service: x.Service, first: j == 0, last: j == len(body)-1, tline: tl})
 			if kinds[j] == "media" && img != "" {
 				for r := 0; r < imgRows; r++ {
 					st := "imgrow"
@@ -545,10 +558,13 @@ func (m *model) drawConversation(cv *ui.Canvas, x, y, w, h int) {
 	if m.replyTo != nil {
 		area--
 	}
+	m.convW = iw
 	lines := m.layout(t, iw)
-	end := len(lines)
+	// The view keeps its place and moves only as far as it must to keep
+	// the selected message in sight (see viewEnd). With nothing selected
+	// it is at the newest message.
+	first, last := -1, -1
 	if m.msgSel >= 0 {
-		first, last := -1, -1
 		for i, l := range lines {
 			if l.msg == m.msgSel {
 				if first < 0 {
@@ -557,21 +573,25 @@ func (m *model) drawConversation(cv *ui.Canvas, x, y, w, h int) {
 				last = i
 			}
 		}
-		if last >= 0 {
-			end = max(min(len(lines), last+3), min(len(lines), first+area))
-		}
+	} else {
+		m.msgTop = 0
 	}
+	end := viewEnd(len(lines), area, m.msgTop, first, last)
+	m.msgTop = len(lines) - end
 	start := max(0, end-area)
 	for i := start; i < end; i++ {
 		l := lines[i]
 		ly := top + (i - start)
 		m.drawLine(cv, ix, ly, iw, l)
 		if l.msg >= 0 {
-			m.addHit(hit{x: ix, y: ly, w: iw, h: 1, kind: hitMessage, index: l.msg})
+			m.addHit(hit{x: ix, y: ly, w: iw, h: 1, kind: hitMessage, index: l.msg, tline: l.tline, tx: ix + l.x + 2})
 		}
 	}
 	if start > 0 {
 		cv.TextRight(ix, top, iw-1, "↑ K older", ui.Style{Faint: true})
+	}
+	if end < len(lines) {
+		cv.TextRight(ix, top+area-1, iw-1, "↓ G newest", ui.Style{Faint: true})
 	}
 	m.drawWriting(cv, ix+1, inputY, iw-2, t)
 }
@@ -605,11 +625,14 @@ func (m *model) drawLine(cv *ui.Canvas, x, y, w int, l convLine) {
 	if l.mine {
 		frame = ui.Style{FG: m.theme.mine(l.service)}
 	}
+	// The selected message keeps its own quiet frame; a thin bar in the
+	// accent colour down its left side says which one it is. Lighting the
+	// whole box was too bright to read the message in.
 	selected := l.msg == m.msgSel && m.focus == paneConv
-	if selected {
-		frame = ui.Style{FG: m.theme.Accent(), Bold: true}
-	}
 	bx, bw := x+l.x, l.w
+	if selected && bx-1 >= x {
+		cv.Set(bx-1, y, '▎', ui.Style{FG: m.theme.Accent()})
+	}
 	switch l.style {
 	case "captop":
 		cv.Set(bx, y, '╭', frame)
@@ -643,7 +666,7 @@ func (m *model) drawLine(cv *ui.Canvas, x, y, w int, l convLine) {
 	case "linkdesc":
 		st.Faint = true
 	}
-	cv.Text(bx+2, y, l.text, st, bw-3)
+	m.drawWords(cv, bx+2, y, bw-3, l, st)
 }
 
 // drawWriting is the box to write in, under the messages: who it goes to
