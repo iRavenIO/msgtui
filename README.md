@@ -82,3 +82,20 @@ playing needs mpv or ffplay, Signal needs signal-cli.
 ## License
 
 MIT
+
+## Installing
+
+```sh
+./scripts/install.sh
+```
+
+It builds with the Telegram app injected from Vault
+(`kv/platform/msgtui-telegram`) and **refuses to install a binary that
+does not carry it**. A plain `go build` produces something that looks
+fine, runs fine, and cannot link Telegram; installing one of those over
+a working binary breaks nothing until the next time the app is needed.
+The script checks the built binary before replacing anything, and keeps
+the previous one at `msgtui.previous` so a rollback is one `mv`.
+
+The credential is read into a variable and passed to the linker. It is
+never printed and never written to a file.
