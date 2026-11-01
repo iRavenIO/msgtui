@@ -629,3 +629,48 @@ func TestTheRealVoiceSaysWhenSusuIsNotInstalled(t *testing.T) {
 
 // keep the compiler honest about helpers only some builds use
 var _ = people.Thread{}
+
+// The reply box takes every letter while it is open. Clicking a message
+// is a click away from it, so the keys that follow (R reads, y copies)
+// must reach the message, not the box. This was the bug: R was typed
+// into the reply.
+func TestClickingAMessageLeavesTheReplyBoxSoItsKeysWork(t *testing.T) {
+	m, _, h := wordsWorld(t)
+	v := &fakeVoice{}
+	m.voice = v
+	keys(m, "i")
+	if !m.writing {
+		t.Fatal("i did not open the reply box")
+	}
+	keys(m, "h", "i") // a draft that must survive the click
+	mouse(m, tea.MouseActionPress, h.tx+1, h.y, false)
+	mouse(m, tea.MouseActionRelease, h.tx+1, h.y, false)
+	if m.writing {
+		t.Fatal("still writing after a click on a message")
+	}
+	keys(m, "R")
+	if got := m.input.Value(); got != "hi" {
+		t.Fatalf("the draft is %q, want it kept as hi and R not typed into it", got)
+	}
+	if m.readID == "" {
+		t.Fatal("R did not start a reading")
+	}
+}
+
+func TestClickingAnotherConversationOrATabAlsoLeavesTheReplyBox(t *testing.T) {
+	m, _, _ := wordsWorld(t)
+	keys(m, "i")
+	hits := *m.hits
+	for _, kind := range []hitKind{hitTab, hitThread} {
+		keys(m, "i")
+		for _, h := range hits {
+			if h.kind == kind {
+				mouse(m, tea.MouseActionPress, h.x, h.y, false)
+				break
+			}
+		}
+		if m.writing {
+			t.Errorf("a click on a %v left the reply box open", kind)
+		}
+	}
+}

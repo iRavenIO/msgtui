@@ -563,6 +563,12 @@ func (m *model) mouse(msg tea.MouseMsg) tea.Cmd {
 	default:
 		return nil
 	}
+	// A click on a message, a conversation or a tab is a click away from
+	// the reply box: the letters that follow are keys, not text.
+	switch h.kind {
+	case hitThread, hitTab, hitMessage:
+		m.leaveWriting()
+	}
 	switch h.kind {
 	case hitThread:
 		m.sel = h.index

@@ -837,14 +837,22 @@ func (m *model) startWriting() {
 	m.input.Focus()
 }
 
+// leaveWriting stops writing and keeps the draft, as esc does.
+func (m *model) leaveWriting() {
+	if !m.writing {
+		return
+	}
+	m.writing = false
+	m.input.Blur()
+	if m.input.Value() == "" {
+		m.replyTo = nil
+	}
+}
+
 func (m *model) writeKey(k tea.KeyMsg) tea.Cmd {
 	switch k.String() {
 	case "esc":
-		m.writing = false
-		m.input.Blur()
-		if m.input.Value() == "" {
-			m.replyTo = nil
-		}
+		m.leaveWriting()
 		return nil
 	case "enter":
 		text := strings.TrimSpace(m.input.Value())
