@@ -41,6 +41,25 @@ func eventWorld() []people.Thread {
 	return (&people.Book{}).Threads(chats)
 }
 
+// favsOf is a Favourites list that was read without trouble.
+func favsOf(keys ...string) favourites {
+	f := favourites{keys: map[string]bool{}, ok: true}
+	for _, k := range keys {
+		f.keys[k] = true
+	}
+	return f
+}
+
+// brokenFavs is a Favourites list that is there but could not be read. It
+// carries keys on purpose, though loadFavs returns none for a list it
+// could not read: nothing may count as starred while ok is false, whatever
+// is in the map.
+func brokenFavs(keys ...string) favourites {
+	f := favsOf(keys...)
+	f.ok = false
+	return f
+}
+
 func TestIncomingEventKindAndFavourite(t *testing.T) {
 	os.Remove(listsPath())
 	defer os.Remove(listsPath())
@@ -49,8 +68,8 @@ func TestIncomingEventKindAndFavourite(t *testing.T) {
 		t.Fatal(err)
 	}
 	threads := eventWorld()
-	favs := map[string]bool{"group:telegram:c2": true, "group:telegram:ch4": true, "group:whatsapp:123-456@g.us": true,
-		"handle:whatsapp:121@newsletter": true, "group:slack:C1": true, "handle:signal:+31611": true}
+	favs := favsOf("group:telegram:c2", "group:telegram:ch4", "group:whatsapp:123-456@g.us",
+		"handle:whatsapp:121@newsletter", "group:slack:C1", "handle:signal:+31611")
 	cases := []struct {
 		name, svc, chat string
 		ok              bool
@@ -79,7 +98,7 @@ func TestIncomingEventKindAndFavourite(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			m := core.Message{Service: core.Service(c.svc), ChatID: c.chat, ID: "m1", From: core.Handle{Name: "Ali"}, Kind: core.Text, Text: "hi"}
-			ev, ok := incomingEvent(threads, favs, m, now)
+			ev, ok := incomingEvent(threads, favs, scopePeople, m, now)
 			if ok != c.ok {
 				t.Fatalf("told = %v", ok)
 			}
@@ -191,9 +210,222 @@ func TestIncomingEventNoFavouritesTellsGroups(t *testing.T) {
 	threads := eventWorld()
 	for _, c := range []struct{ svc, chat string }{{"telegram", "ch3"}, {"whatsapp", "120@newsletter"}, {"slack", "G1"}} {
 		m := core.Message{Service: core.Service(c.svc), ChatID: c.chat, ID: "m1", From: core.Handle{Name: "Ali"}, Kind: core.Text, Text: "hi"}
-		if _, ok := incomingEvent(threads, map[string]bool{}, m, now); !ok {
+		if _, ok := incomingEvent(threads, favsOf(), scopePeople, m, now); !ok {
 			t.Fatalf("%s %s was not told", c.svc, c.chat)
 		}
+	}
+}
+
+// notify_scope decides which conversations are told. people is the
+// default and is what msgtui did before the setting; favourites tells only
+// what is starred; all tells everything that is not hidden or ignored. A
+// Favourites list that could not be read is never read as an empty one.
+func TestIncomingEventNotifyScope(t *testing.T) {
+	os.Remove(listsPath())
+	defer os.Remove(listsPath())
+	if err := saveLists(map[string]bool{"group:telegram:c5": true}, map[string]bool{"group:telegram:c6": true}); err != nil {
+		t.Fatal(err)
+	}
+	threads := eventWorld()
+	favs := favsOf("group:telegram:c2", "handle:signal:+31611")
+	// c5 is hidden and c6 ignored; starring them changes nothing
+	hidden := favsOf("group:telegram:c5", "group:telegram:c6")
+	cases := []struct {
+		name, scope, svc, chat string
+		favs                   favourites
+		ok                     bool
+	}{
+		// favourites: only what is starred, whatever kind it is
+		{"starred person", scopeFavourites, "signal", "+31611", favs, true},
+		{"starred group", scopeFavourites, "telegram", "c2", favs, true},
+		{"person who is not starred", scopeFavourites, "telegram", "u1", favs, false},
+		{"group that is not starred", scopeFavourites, "telegram", "ch3", favs, false},
+		{"channel that is not starred", scopeFavourites, "whatsapp", "120@newsletter", favs, false},
+		{"a chat not in the list yet", scopeFavourites, "telegram", "u99", favs, false},
+		{"nothing starred at all", scopeFavourites, "telegram", "u1", favsOf(), false},
+		{"starred group, list unreadable", scopeFavourites, "telegram", "c2", brokenFavs("group:telegram:c2"), false},
+		{"person, list unreadable", scopeFavourites, "telegram", "u1", brokenFavs("group:telegram:c2"), false},
+
+		// people (the default): every person, plus starred groups and channels
+		{"person", scopePeople, "telegram", "u1", favs, true},
+		{"starred group", scopePeople, "telegram", "c2", favs, true},
+		{"group that is not starred", scopePeople, "telegram", "ch3", favs, false},
+		{"channel that is not starred", scopePeople, "whatsapp", "120@newsletter", favs, false},
+		{"group, nothing starred at all", scopePeople, "telegram", "ch3", favsOf(), true},
+		{"channel, nothing starred at all", scopePeople, "whatsapp", "120@newsletter", favsOf(), true},
+		{"a chat not in the list yet", scopePeople, "telegram", "u99", favs, true},
+		{"person, list unreadable", scopePeople, "telegram", "u1", brokenFavs("group:telegram:c2"), true},
+		{"group, list unreadable", scopePeople, "telegram", "ch3", brokenFavs("group:telegram:c2"), false},
+
+		// all: everything that is not hidden or ignored
+		{"person", scopeAll, "telegram", "u1", favs, true},
+		{"group that is not starred", scopeAll, "telegram", "ch3", favs, true},
+		{"channel that is not starred", scopeAll, "whatsapp", "120@newsletter", favs, true},
+		{"a chat not in the list yet", scopeAll, "telegram", "u99", favs, true},
+		{"group, nothing starred at all", scopeAll, "telegram", "ch3", favsOf(), true},
+		{"group, list unreadable", scopeAll, "telegram", "ch3", brokenFavs("group:telegram:c2"), true},
+
+		// hidden and ignored: never, in any scope
+		{"hidden", scopeFavourites, "telegram", "c5", hidden, false},
+		{"hidden", scopePeople, "telegram", "c5", hidden, false},
+		{"hidden", scopeAll, "telegram", "c5", hidden, false},
+		{"ignored", scopeFavourites, "telegram", "c6", hidden, false},
+		{"ignored", scopePeople, "telegram", "c6", hidden, false},
+		{"ignored", scopeAll, "telegram", "c6", hidden, false},
+	}
+	for _, c := range cases {
+		t.Run(c.scope+"/"+c.name, func(t *testing.T) {
+			m := core.Message{Service: core.Service(c.svc), ChatID: c.chat, ID: "m1",
+				From: core.Handle{Name: "Ali"}, Kind: core.Text, Text: "hi"}
+			if _, ok := incomingEvent(threads, c.favs, c.scope, m, now); ok != c.ok {
+				t.Fatalf("told = %v, want %v", ok, c.ok)
+			}
+		})
+	}
+}
+
+// An unset scope is people, so an upgrade changes nothing: the scope the
+// window and msgtui serve use comes from the config.
+func TestNotifyScopeDefault(t *testing.T) {
+	if got := notifyScope(Config{}); got != scopePeople {
+		t.Fatalf("an unset notify_scope is %q, want %q", got, scopePeople)
+	}
+	if got := notifyScope(Config{NotifyScope: " FAVOURITES "}); got != scopeFavourites {
+		t.Fatalf("%q", got)
+	}
+	os.Remove(configPath())
+	defer os.Remove(configPath())
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.NotifyScope != scopePeople {
+		t.Fatalf("loadConfig gives notify_scope %q, want %q", cfg.NotifyScope, scopePeople)
+	}
+}
+
+// notify_scope takes the three words and nothing else, and msgtui config
+// notify_scope favourites writes it.
+func TestConfigNotifyScope(t *testing.T) {
+	var c Config
+	for val, want := range map[string]string{"favourites": scopeFavourites, "people": scopePeople,
+		"all": scopeAll, "ALL": scopeAll, " favourites ": scopeFavourites, "": scopePeople} {
+		if err := c.set("notify_scope", val); err != nil {
+			t.Fatalf("%q: %v", val, err)
+		}
+		if c.NotifyScope != want {
+			t.Fatalf("%q gives %q, want %q", val, c.NotifyScope, want)
+		}
+	}
+	err := c.set("notify_scope", "groups")
+	if err == nil {
+		t.Fatal("accepted groups")
+	}
+	for _, word := range []string{scopeFavourites, scopePeople, scopeAll} {
+		if !strings.Contains(err.Error(), word) {
+			t.Fatalf("the error does not name %s: %v", word, err)
+		}
+	}
+	if configKeys["notify_scope"] == "" {
+		t.Fatal("notify_scope is not in the settings table, so msgtui config does not print it")
+	}
+	defer os.Remove(configPath())
+	if err := setConfigValue("notify_scope", "favourites"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig()
+	if err != nil || cfg.NotifyScope != scopeFavourites {
+		t.Fatalf("%+v %v", cfg, err)
+	}
+	if err := setConfigValue("notify_scope", "groups"); err == nil {
+		t.Fatal("wrote an unknown value")
+	}
+	if cfg, _ := loadConfig(); cfg.NotifyScope != scopeFavourites {
+		t.Fatalf("a refused value changed the config: %q", cfg.NotifyScope)
+	}
+	var b bytes.Buffer
+	if err := dispatch("config", nil, &b); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "notify_scope favourites") {
+		t.Fatalf("msgtui config does not show the scope:\n%s", b.String())
+	}
+}
+
+// loadFavs tells an empty list from one it could not read: no file yet is
+// an empty list (groups are still told with notify_scope = people), a
+// corrupt one is trouble and stars nothing.
+func TestLoadFavsEmptyVersusUnreadable(t *testing.T) {
+	_ = os.MkdirAll(dataDir(), 0o700)
+	os.Remove(favsPath())
+	f, err := loadFavs()
+	if err != nil || !f.ok || f.any() || len(f.keys) != 0 {
+		t.Fatalf("no file yet: %+v %v", f, err)
+	}
+	if err := os.WriteFile(favsPath(), []byte(`["group:telegram:c2"]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if f, err = loadFavs(); err != nil || !f.has("group:telegram:c2") || !f.any() {
+		t.Fatalf("a list: %+v %v", f, err)
+	}
+	if err := os.WriteFile(favsPath(), []byte("{ not a list"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(favsPath())
+	f, err = loadFavs()
+	if err == nil {
+		t.Fatal("a corrupt list read without trouble")
+	}
+	if f.ok || f.any() || f.has("group:telegram:c2") {
+		t.Fatalf("a corrupt list stars something: %+v", f)
+	}
+}
+
+// A Favourites list that cannot be read is not an empty one: with
+// notify_scope = favourites nothing is told at all, end to end.
+func TestTellIncomingUnreadableFavourites(t *testing.T) {
+	os.Remove(listsPath())
+	defer os.Remove(listsPath())
+	_ = os.MkdirAll(dataDir(), 0o700)
+	if err := os.WriteFile(favsPath(), []byte("{ not a list"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(favsPath())
+	favsTrouble.Lock()
+	favsTrouble.said = false
+	favsTrouble.Unlock()
+	tg := &fake{svc: core.Telegram, msgs: map[string][]core.Message{},
+		chats: []core.Chat{
+			{Service: core.Telegram, ID: "u1", Name: "Sara", With: core.Handle{Service: core.Telegram, ID: "u1", Name: "Sara"}, Last: now},
+			{Service: core.Telegram, ID: "c2", Name: "Family", Group: true, Last: now}}}
+	h := &Hub{cfg: Config{Notify: "true", NotifyScope: scopeFavourites}, conns: []core.Connector{tg}, book: &people.Book{}}
+	old := sendEvents
+	defer func() { sendEvents = old }()
+	sent := make(chan messageEvent, 2)
+	sendEvents = func(_ context.Context, _ string, evs ...messageEvent) error { sent <- evs[0]; return nil }
+	tellIncoming(h, core.Message{Service: core.Telegram, ChatID: "u1", ID: "x", Text: "hello"})
+	tellIncoming(h, core.Message{Service: core.Telegram, ChatID: "c2", ID: "y", Text: "hello"})
+	select {
+	case ev := <-sent:
+		t.Fatalf("told with an unreadable Favourites list: %+v", ev)
+	case <-time.After(200 * time.Millisecond):
+	}
+	favsTrouble.Lock()
+	said := favsTrouble.said
+	favsTrouble.Unlock()
+	if !said {
+		t.Fatal("the unreadable list was not reported")
+	}
+	// the same list in the all scope changes nothing: everything is told
+	h.cfg.NotifyScope = scopeAll
+	tellIncoming(h, core.Message{Service: core.Telegram, ChatID: "c2", ID: "z", Text: "hello"})
+	select {
+	case ev := <-sent:
+		if ev.ChatKind != chatGroup || ev.Favourite {
+			t.Fatalf("%+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("notify_scope = all did not tell a group")
 	}
 }
 
@@ -212,7 +444,7 @@ func TestIgnoreAndUnignore(t *testing.T) {
 		t.Fatal("not ignored")
 	}
 	m := core.Message{Service: core.Telegram, ChatID: "c2", ID: "m1", Text: "hi"}
-	if _, ok := incomingEvent(h.Threads(), map[string]bool{}, m, now); ok {
+	if _, ok := incomingEvent(h.Threads(), favsOf(), scopePeople, m, now); ok {
 		t.Fatal("an ignored conversation was told")
 	}
 	if r := answer(h, request{Cmd: "unignore", Chat: "Family"}); r.Error != "" {

@@ -36,7 +36,8 @@ const usage = `msgtui: Messages in the terminal, for WhatsApp, Telegram, Slack a
                                   (msgtui ignore NAME and msgtui unignore NAME still work)
   msgtui message SERVICE:ID [--json]   one message (as its notify event names it) and what it carries
   msgtui media SERVICE:ID         download that message's media; prints the file (never for an assistant)
-  msgtui config [KEY [VALUE]]     notify (off, susu, a command), desktop (on, off), country (31)
+  msgtui config [KEY [VALUE]]     notify (off, susu, a command), notify_scope (favourites,
+                                  people, all), desktop (on, off), country (31)
 
 A conversation is a person (with every service they are on) or a group;
 NAME is its name, or a part of one. Hidden and ignored conversations are
@@ -85,13 +86,14 @@ func configCmd(out io.Writer, args []string) error {
 			return err
 		}
 		fmt.Fprintln(out, "Settings in", configPath()+":")
-		fmt.Fprintf(out, "  %-8s %-10s %s\n", "notify", notifyName(cfg), configKeys["notify"])
-		fmt.Fprintf(out, "  %-8s %-10s %s\n", "desktop", onOff(cfg.Desktop), configKeys["desktop"])
-		fmt.Fprintf(out, "  %-8s %-10s %s\n", "country", cfg.Country, configKeys["country"])
-		fmt.Fprintf(out, "  %-8s %-10s %s\n", "avatars", onOff(cfg.Avatars), configKeys["avatars"])
-		fmt.Fprintf(out, "  %-8s %-10s %s\n", "pictures", onOff(cfg.Pictures), configKeys["pictures"])
+		fmt.Fprintf(out, "  %-12s %-10s %s\n", "notify", notifyName(cfg), configKeys["notify"])
+		fmt.Fprintf(out, "  %-12s %-10s %s\n", "notify_scope", notifyScope(cfg), configKeys["notify_scope"])
+		fmt.Fprintf(out, "  %-12s %-10s %s\n", "desktop", onOff(cfg.Desktop), configKeys["desktop"])
+		fmt.Fprintf(out, "  %-12s %-10s %s\n", "country", cfg.Country, configKeys["country"])
+		fmt.Fprintf(out, "  %-12s %-10s %s\n", "avatars", onOff(cfg.Avatars), configKeys["avatars"])
+		fmt.Fprintf(out, "  %-12s %-10s %s\n", "pictures", onOff(cfg.Pictures), configKeys["pictures"])
 		if cfg.Signal != "" {
-			fmt.Fprintf(out, "  %-8s %-10s %s\n", "signal", "linked", "msgtui login signal links another number")
+			fmt.Fprintf(out, "  %-12s %-10s %s\n", "signal", "linked", "msgtui login signal links another number")
 		}
 		return nil
 	}

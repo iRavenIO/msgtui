@@ -145,15 +145,47 @@ const (
 
 func favsPath() string { return filepath.Join(dataDir(), "favourites.json") }
 
-func loadFavs() map[string]bool {
-	out := map[string]bool{}
-	var keys []string
-	if b, err := os.ReadFile(favsPath()); err == nil && json.Unmarshal(b, &keys) == nil {
-		for _, k := range keys {
-			out[k] = true
-		}
+// favourites is the Favourites list as the notify path needs it: the keys,
+// and whether the list could be read at all. A map on its own cannot tell
+// "nothing is starred" from "the file is broken", and the two must not
+// mean the same thing: with notify_scope = favourites a list that cannot
+// be read has to mean silence, never everything.
+type favourites struct {
+	keys map[string]bool
+	ok   bool // the list was read; no file yet counts, that is an empty list
+}
+
+// has says whether a conversation is starred. A list that could not be
+// read stars nothing.
+func (f favourites) has(key string) bool { return f.ok && f.keys[key] }
+
+// any says whether anything is starred at all; false for a broken list,
+// where it is not known.
+func (f favourites) any() bool { return f.ok && len(f.keys) > 0 }
+
+// loadFavs reads the Favourites file. No file yet is an empty list, not a
+// failure: that is how a fresh msgtui starts, and groups are still told
+// then. A file that is there but cannot be read or parsed is a failure,
+// and the keys stay empty, so nothing is taken for a favourite.
+func loadFavs() (favourites, error) {
+	f := favourites{keys: map[string]bool{}}
+	b, err := os.ReadFile(favsPath())
+	if errors.Is(err, os.ErrNotExist) {
+		f.ok = true
+		return f, nil
 	}
-	return out
+	if err != nil {
+		return f, err
+	}
+	var keys []string
+	if err := json.Unmarshal(b, &keys); err != nil {
+		return f, fmt.Errorf("%s: %v", favsPath(), err)
+	}
+	for _, k := range keys {
+		f.keys[k] = true
+	}
+	f.ok = true
+	return f, nil
 }
 
 func (m *model) saveFavs() {
@@ -301,12 +333,18 @@ func newModel(cfg Config, hub *Hub, now func() time.Time, mode ui.ColorMode, dar
 	in.Prompt = ""
 	in.Placeholder = "Message"
 	in.CharLimit = 8000
+	favs, favsErr := loadFavs()
 	m := &model{cfg: cfg, hub: hub, now: now, mode: mode, theme: newPalette(dark), input: in,
-		msgSel: -1, hits: &[]hit{}, states: map[core.Service]core.State{}, favs: loadFavs(), pics: &pictures{}, tab: 1}
+		msgSel: -1, hits: &[]hit{}, states: map[core.Service]core.State{}, favs: favs.keys, pics: &pictures{}, tab: 1}
 	if len(m.favs) > 0 {
 		m.tab = 0
 	}
 	m.refresh()
+	if favsErr != nil {
+		// Starring something writes the list again, so say it is broken
+		// before that quietly throws the old one away.
+		m.setStatus("The Favourites list could not be read: "+favsErr.Error(), true)
+	}
 	return m
 }
 

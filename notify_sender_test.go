@@ -14,9 +14,9 @@ func TestIncomingEventSenderKey(t *testing.T) {
 	os.Remove(listsPath())
 	defer os.Remove(listsPath())
 	threads := eventWorld()
-	favs := map[string]bool{"group:telegram:c2": true}
+	favs := favsOf("group:telegram:c2")
 	m := core.Message{Service: core.Telegram, ChatID: "c2", ID: "m1", From: core.Handle{ID: "u77", Name: "Ali"}, Kind: core.Text, Text: "hi"}
-	ev, ok := incomingEvent(threads, favs, m, now)
+	ev, ok := incomingEvent(threads, favs, scopePeople, m, now)
 	if !ok || ev.ChatID != "c2" || ev.Chat != "Family" || ev.SenderID != "u77" {
 		t.Fatalf("%v %+v", ok, ev)
 	}
@@ -27,7 +27,7 @@ func TestIncomingEventSenderKey(t *testing.T) {
 	}
 	// a chat that is not in the list yet keeps its id, and no sender id is made up
 	m = core.Message{Service: core.Telegram, ChatID: "u99", ID: "m2", From: core.Handle{Name: "Eve"}, Kind: core.Text, Text: "hi"}
-	ev, ok = incomingEvent(threads, favs, m, now)
+	ev, ok = incomingEvent(threads, favs, scopePeople, m, now)
 	if !ok || ev.ChatID != "u99" || ev.SenderID != "" {
 		t.Fatalf("%v %+v", ok, ev)
 	}

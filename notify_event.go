@@ -51,11 +51,39 @@ func chatKind(c core.Chat) string {
 	return chatPerson
 }
 
-// incomingEvent makes the event of a new message, or says there is none:
-// a hidden or ignored conversation is never told. Direct messages are
-// always told; once there are Favourites, a group or channel is told only
-// when it is one of them (it stays stored and readable in the window).
-func incomingEvent(threads []people.Thread, favs map[string]bool, m core.Message, now time.Time) (messageEvent, bool) {
+// tellScope weighs a conversation against notify_scope, once it is known
+// to be neither hidden nor ignored:
+//
+//	favourites  only what is starred, person, group or channel alike
+//	people      every person; a group or channel only when it is starred,
+//	            and all of them while nothing is starred at all (what
+//	            msgtui did before there was a scope)
+//	all         everything
+//
+// A Favourites list that could not be read is never taken for "nothing is
+// starred": it keeps groups and channels quiet instead of letting them all
+// through.
+func tellScope(scope, kind string, favs favourites, fav bool) bool {
+	switch scope {
+	case scopeAll:
+		return true
+	case scopeFavourites:
+		return fav
+	}
+	if kind == chatPerson {
+		return true
+	}
+	if !favs.ok {
+		return false // a list that cannot be read keeps them quiet, never lets them all in
+	}
+	return fav || !favs.any()
+}
+
+// incomingEvent makes the event of a new message, or says there is none.
+// A hidden or ignored conversation is never told, whatever the scope; the
+// rest is up to notify_scope. Nothing is told means no event at all: the
+// message stays stored and readable in the window.
+func incomingEvent(threads []people.Thread, favs favourites, scope string, m core.Message, now time.Time) (messageEvent, bool) {
 	var thread *people.Thread
 	var chat core.Chat
 	for i := range threads {
@@ -84,10 +112,12 @@ func incomingEvent(threads []people.Thread, favs map[string]bool, m core.Message
 	title := chat.Name
 	kind, fav := chatPerson, false
 	if thread != nil {
-		kind, fav = chatKind(chat), favs[thread.Key]
-		if kind != chatPerson && len(favs) > 0 && !fav {
-			return messageEvent{}, false // with a Favourites list, only followed groups and channels are told
-		}
+		kind, fav = chatKind(chat), favs.has(thread.Key)
+	}
+	if !tellScope(scope, kind, favs, fav) {
+		return messageEvent{}, false
+	}
+	if thread != nil {
 		title = firstOf(chat.Name, thread.Title)
 		if thread.Group() || kind == chatChannel {
 			where, personal = " in "+thread.Title, false

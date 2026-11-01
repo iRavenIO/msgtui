@@ -34,8 +34,8 @@ msgtui send NAME TEXT [--via whatsapp] [--file PATH]
 msgtui message SERVICE:ID [--json]   one message: its media, its link preview
 msgtui media SERVICE:ID         download a message's media (never for an assistant)
 msgtui login telegram|slack|signal   link another service (WhatsApp links in the window)
-msgtui config [KEY [VALUE]]     notify (off, susu, a command), country (31),
-                                avatars (on), pictures (off)
+msgtui config [KEY [VALUE]]     notify (off, susu, a command), notify_scope (people),
+                                country (31), avatars (on), pictures (off)
 ```
 
 In the window, `?` shows every key and `:` opens the command line.
@@ -57,6 +57,16 @@ two more optional keys:
 
 A reader that does not know these keys reads the event as before. Hidden
 and ignored conversations never produce an event.
+
+`notify_scope` says which conversations get one at all:
+
+- `favourites`: only conversations in the Favourites tab, person, group or
+  channel alike. If the Favourites list cannot be read, nothing is told
+  and msgtui says so once on stderr.
+- `people` (default): every person-to-person conversation, plus favourite
+  groups and channels. While nothing is starred at all, groups and
+  channels are told too.
+- `all`: everything that is not hidden or ignored.
 
 ## Build
 

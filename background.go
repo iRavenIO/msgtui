@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -150,7 +151,8 @@ func serve() error {
 	sctx, cancel := context.WithCancel(ctx)
 	hub.Start(sctx)
 	startControl(hub)
-	fmt.Fprintln(os.Stderr, "msgtui serve: running; new messages are told to", notifyName(cfg))
+	fmt.Fprintf(os.Stderr, "msgtui serve: running; new messages are told to %s (notify_scope %s)\n",
+		notifyName(cfg), notifyScope(cfg))
 	defer func() {
 		cancel()
 		hub.Close()
@@ -177,13 +179,46 @@ func notifyName(cfg Config) string {
 	return "off"
 }
 
+// favsTrouble keeps the broken-list warning to one, however many messages
+// come in.
+var favsTrouble struct {
+	sync.Mutex
+	said bool
+}
+
+// favsForNotify reads the Favourites list for the notify path. A list that
+// is there but cannot be read is said once, on stderr: with notify_scope =
+// favourites it means nothing is told at all, and msgtui going quiet must
+// not be a mystery.
+func favsForNotify(scope string) favourites {
+	favs, err := loadFavs()
+	if err == nil {
+		return favs
+	}
+	favsTrouble.Lock()
+	defer favsTrouble.Unlock()
+	if favsTrouble.said {
+		return favs
+	}
+	favsTrouble.said = true
+	fmt.Fprintln(os.Stderr, "msgtui: the Favourites list cannot be read:", err)
+	switch scope {
+	case scopeFavourites:
+		fmt.Fprintln(os.Stderr, "msgtui: notify_scope = favourites, so nothing is told until", favsPath(), "is mended or removed")
+	case scopePeople:
+		fmt.Fprintln(os.Stderr, "msgtui: notify_scope = people, so no group or channel is told until", favsPath(), "is mended or removed")
+	}
+	return favs
+}
+
 // tellIncoming hands a new message to the notify setting.
 func tellIncoming(h *Hub, m core.Message) {
 	setting := h.cfg.Notify
 	if !notify.On(setting) && !h.cfg.Desktop {
 		return
 	}
-	ev, ok := incomingEvent(h.Threads(), loadFavs(), m, time.Now())
+	scope := notifyScope(h.cfg)
+	ev, ok := incomingEvent(h.Threads(), favsForNotify(scope), scope, m, time.Now())
 	if !ok {
 		return
 	}

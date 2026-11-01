@@ -14,11 +14,21 @@ import (
 
 // The config file: ~/.config/msgtui/config, "key = value" lines.
 
+// notify_scope: which conversations are told to the notify setting.
+const (
+	scopeFavourites = "favourites" // only the Favourites, whatever kind they are
+	scopePeople     = "people"     // every person, plus favourite groups and channels
+	scopeAll        = "all"        // everything that is not hidden or ignored
+)
+
 type Config struct {
 	Notify  string // tell new messages: off, susu, or a command
 	Country string // the calling code for numbers written without one
 	Enter   string // "send" (enter sends, alt-enter a new line) or "newline"
 	Signal  string // the linked Signal number (msgtui login signal)
+	// NotifyScope: which conversations the notify setting hears about;
+	// people by default, which is what msgtui did before the setting
+	NotifyScope string
 	// Desktop also shows a desktop notification (notify-send) for the same
 	// messages that are told to the notify setting; off by default
 	Desktop bool
@@ -30,12 +40,13 @@ type Config struct {
 }
 
 var configKeys = map[string]string{
-	"notify":   "what new messages are told to: off, susu, or a command",
-	"desktop":  "on: also show a desktop notification (notify-send) for the messages notify tells; off (default)",
-	"country":  "the calling code for local numbers in the contacts (31 for the Netherlands)",
-	"signal":   "the linked Signal number (msgtui login signal sets it)",
-	"avatars":  "on (default): fetch and show profile pictures; off: monograms only",
-	"pictures": "on: show photo previews by themselves; off (default): only photos you download",
+	"notify":       "what new messages are told to: off, susu, or a command",
+	"notify_scope": "which conversations are told: favourites (only starred ones), people (default: every person, plus starred groups and channels), all (everything not hidden or ignored)",
+	"desktop":      "on: also show a desktop notification (notify-send) for the messages notify tells; off (default)",
+	"country":      "the calling code for local numbers in the contacts (31 for the Netherlands)",
+	"signal":       "the linked Signal number (msgtui login signal sets it)",
+	"avatars":      "on (default): fetch and show profile pictures; off: monograms only",
+	"pictures":     "on: show photo previews by themselves; off (default): only photos you download",
 }
 
 func configDir() string  { return fsx.ConfigDir("msgtui") }
@@ -44,7 +55,7 @@ func dataDir() string    { return fsx.DataDir("msgtui") }
 func mediaDir() string   { return filepath.Join(dataDir(), "media") }
 
 func loadConfig() (Config, error) {
-	cfg := Config{Country: "31", Avatars: true}
+	cfg := Config{Country: "31", Avatars: true, NotifyScope: scopePeople}
 	f, err := os.Open(configPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return cfg, nil
@@ -74,6 +85,15 @@ func (c *Config) set(key, val string) error {
 			return err
 		}
 		c.Notify = val
+	case "notify_scope":
+		switch v := strings.ToLower(strings.TrimSpace(val)); v {
+		case "":
+			c.NotifyScope = scopePeople
+		case scopeFavourites, scopePeople, scopeAll:
+			c.NotifyScope = v
+		default:
+			return fmt.Errorf("notify_scope is %s, %s or %s, not %q", scopeFavourites, scopePeople, scopeAll, val)
+		}
 	case "country":
 		v := strings.TrimPrefix(val, "+")
 		for _, r := range v {
@@ -105,6 +125,16 @@ func (c *Config) set(key, val string) error {
 		return fmt.Errorf("unknown setting %q", key)
 	}
 	return nil
+}
+
+// notifyScope is the scope a config asks for. An unset one is people: the
+// behaviour msgtui had before the setting existed, so an upgrade changes
+// nothing for anyone.
+func notifyScope(cfg Config) string {
+	if s := strings.ToLower(strings.TrimSpace(cfg.NotifyScope)); s != "" {
+		return s
+	}
+	return scopePeople
 }
 
 func setConfigValue(key, val string) error {
