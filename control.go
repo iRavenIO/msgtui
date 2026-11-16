@@ -17,7 +17,6 @@ import (
 	"gitlab.com/koushamad/msgtui/core"
 	"gitlab.com/koushamad/msgtui/people"
 	"gitlab.com/koushamad/tuikit/approve"
-	"golang.org/x/sys/unix"
 )
 
 // The commands for scripts and assistants (susu): unread, chats, read,
@@ -208,9 +207,7 @@ func peerPID(conn net.Conn) int {
 	}
 	pid := 0
 	_ = raw.Control(func(fd uintptr) {
-		if cred, err := unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED); err == nil {
-			pid = int(cred.Pid)
-		}
+		pid = peerPIDOf(int(fd))
 	})
 	return pid
 }
