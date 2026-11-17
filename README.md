@@ -40,6 +40,27 @@ msgtui config [KEY [VALUE]]     notify (off, susu, a command), notify_scope (peo
 
 In the window, `?` shows every key and `:` opens the command line.
 
+With `--json`, `unread`, `chats` and `read` give each conversation as
+`key`, `name`, `services`, `unread`, `last`, `group` (when true), and
+these optional keys, left out when they do not apply:
+
+- `kind`: `person`, `group` or `channel` (the same rule as `chat_kind`).
+- `muted`: `true` when the conversation is muted on its service. `unread`
+  skips muted conversations; `chats` lists them with their unread count.
+- `favourite`: `true` when it is in the Favourites tab.
+- `avatar`: the path of its profile picture, when that file is on disk
+  already. Asking never starts a download.
+
+A conversation can be named by its `key` (exact, tried first), a chat id,
+its name, or part of its name. Names are not unique; keys are.
+
+Each message has `id`, `service`, `from`, `from_me`, `time`, `kind`
+(`text`, `photo`, `video`, `voice`, `audio`, `file`, `sticker`, ...),
+`text`, `media` (a label), `unread`, and optionally `file_name`,
+`file_size` (bytes), `reply_to` (the id of the message it answers),
+`edited` and `deleted`. No file content and no thumbnail is in a list;
+`message REF` and `media REF` are unchanged.
+
 ## Events
 
 With `notify` on, each new message is handed over as a JSON list of

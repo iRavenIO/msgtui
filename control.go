@@ -63,13 +63,17 @@ type messageDetail struct {
 }
 
 type threadOut struct {
-	Key      string       `json:"key"`
-	Name     string       `json:"name"`
-	Group    bool         `json:"group,omitempty"`
-	Services []string     `json:"services"`
-	Unread   int          `json:"unread"`
-	Last     time.Time    `json:"last"`
-	Messages []messageOut `json:"messages,omitempty"`
+	Key       string       `json:"key"`
+	Name      string       `json:"name"`
+	Group     bool         `json:"group,omitempty"`
+	Kind      string       `json:"kind,omitempty"`      // person, group or channel
+	Muted     bool         `json:"muted,omitempty"`     // muted on its service
+	Favourite bool         `json:"favourite,omitempty"` // in the Favourites tab
+	Avatar    string       `json:"avatar,omitempty"`    // the picture file, when it is on disk already
+	Services  []string     `json:"services"`
+	Unread    int          `json:"unread"`
+	Last      time.Time    `json:"last"`
+	Messages  []messageOut `json:"messages,omitempty"`
 }
 
 type messageOut struct {
@@ -82,6 +86,13 @@ type messageOut struct {
 	Text    string    `json:"text,omitempty"`
 	Media   string    `json:"media,omitempty"`
 	Unread  bool      `json:"unread,omitempty"`
+	// What the core knows about the message besides its text, so a list
+	// can show it without asking for the message again. No bytes.
+	FileName string `json:"file_name,omitempty"` // the file's name, when it has one
+	FileSize int64  `json:"file_size,omitempty"` // in bytes
+	ReplyTo  string `json:"reply_to,omitempty"`  // the id of the message it answers
+	Edited   bool   `json:"edited,omitempty"`
+	Deleted  bool   `json:"deleted,omitempty"`
 }
 
 func controlSocket() string {
@@ -214,6 +225,7 @@ func peerPID(conn net.Conn) int {
 
 // answer does a request with the hub.
 func answer(h *Hub, req request) response {
+	describe := newDescriber().of
 	var threads []people.Thread
 	for _, t := range h.Threads() {
 		if req.All || !private(t.Key) {
@@ -415,21 +427,66 @@ func detailOf(t people.Thread, m core.Message) *messageDetail {
 	return d
 }
 
-func describe(t people.Thread) threadOut {
+// describer makes the answer's view of a thread. It reads the Favourites
+// list once, so a list of many threads reads the file once.
+type describer struct{ favs favourites }
+
+func newDescriber() describer {
+	f, _ := loadFavs() // a list that cannot be read stars nothing
+	return describer{favs: f}
+}
+
+// threadKind is person, group or channel, as chat_kind says it for an event.
+func threadKind(t people.Thread) string {
+	switch {
+	case t.Person != nil:
+		return chatPerson
+	case t.Channel:
+		return chatChannel
+	}
+	return chatGroup
+}
+
+// avatarOnDisk is the picture file of a thread when it is there already.
+// It never asks a service for one: a caller that is an assistant must not
+// start downloads, and the window and msgtui serve fetch pictures for the
+// person on their own.
+func avatarOnDisk(t people.Thread) string {
+	for _, ch := range t.Chats {
+		path := core.AvatarPath(avatarDir(), ch.Service, ch.ID)
+		if st, err := os.Stat(path); err == nil && st.Size() > 0 {
+			return path
+		}
+	}
+	return ""
+}
+
+func (d describer) of(t people.Thread) threadOut {
 	var svc []string
 	for _, s := range t.Services() {
 		svc = append(svc, string(s))
 	}
-	return threadOut{Key: t.Key, Name: t.Title, Group: t.Group(), Services: svc, Unread: t.Unread, Last: t.Last}
+	return threadOut{Key: t.Key, Name: t.Title, Group: t.Group(), Kind: threadKind(t), Muted: t.Muted,
+		Favourite: d.favs.has(t.Key), Avatar: avatarOnDisk(t), Services: svc, Unread: t.Unread, Last: t.Last}
 }
+
+func describe(t people.Thread) threadOut { return newDescriber().of(t) }
 
 func messageOf(m core.Message) messageOut {
 	from := firstOf(m.From.Name, m.From.Phone, m.From.ID)
 	if m.FromMe {
 		from = "me"
 	}
-	return messageOut{ID: m.ID, Service: string(m.Service), From: from, FromMe: m.FromMe, Time: m.Time,
-		Kind: string(m.Kind), Text: m.Text, Media: mediaLabel(m), Unread: m.Unread}
+	out := messageOut{ID: m.ID, Service: string(m.Service), From: from, FromMe: m.FromMe, Time: m.Time,
+		Kind: string(m.Kind), Text: m.Text, Media: mediaLabel(m), Unread: m.Unread,
+		Edited: m.Edited, Deleted: m.Deleted}
+	if m.Media != nil {
+		out.FileName, out.FileSize = m.Media.Name, m.Media.Size
+	}
+	if m.Reply != nil {
+		out.ReplyTo = m.Reply.ID
+	}
+	return out
 }
 
 // setIgnored puts a conversation on the ignore list, or takes it off
@@ -495,16 +552,21 @@ func findThread(threads []people.Thread, ref string) (people.Thread, error) {
 	if ref == "" {
 		return people.Thread{}, errors.New("which conversation? a name (msgtui chats lists them)")
 	}
-	var exact, partial []people.Thread
+	// a key is unique, a name is not: the key wins, then a chat's id
 	for _, t := range threads {
 		if t.Key == ref {
 			return t, nil
 		}
+	}
+	for _, t := range threads {
 		for _, c := range t.Chats {
 			if c.ID == ref {
 				return t, nil
 			}
 		}
+	}
+	var exact, partial []people.Thread
+	for _, t := range threads {
 		if strings.EqualFold(t.Title, ref) {
 			exact = append(exact, t)
 		} else if strings.Contains(strings.ToLower(t.Title), strings.ToLower(ref)) {

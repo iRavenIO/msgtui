@@ -13,7 +13,7 @@ require (
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/slack-go/slack v0.30.1
 	github.com/zalando/go-keyring v0.2.8
-	gitlab.com/koushamad/tuikit v0.0.0-20261017210325-9f0e7ab24cc9
+	gitlab.com/koushamad/tuikit v0.0.0-20261117140137-8bea5a79458e
 	go.mau.fi/whatsmeow v0.0.0-20260730092514-662ad1dc6900
 	golang.org/x/image v0.47.0
 	golang.org/x/sys v0.49.0
